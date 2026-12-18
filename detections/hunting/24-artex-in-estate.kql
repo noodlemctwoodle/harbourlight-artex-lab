@@ -1,0 +1,62 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 24. ARTEX or a fork running inside your own estate                             [XDR]
+//     Binaries, images, env var prefixes and ports for ARTEX, ScopeWeaver, Pojun, 0x and
+//     ARTEX-Pro builds. An install on a corporate host is either an approved red team box
+//     or a problem. Exposure = console bound to a routable address instead of loopback
+//     (Censys counted 1,465 public consoles in November, per Astra).
+//     docker-proxy on the console ports is a weaker signal: it publishes any container.
+//     BackdooredBuildHash: from a third-party forensics repo, not verified by us.
+let Lookback = 30d;
+let ConsolePorts = dynamic([8787, 8788, 8789, 9887, 9888]);
+let FamilyBinaries = dynamic(["artex", "artex.exe", "artex-exec-wrap", "artex-nmap", "artex-runner", "scopeweaver", "scopeweaver.exe", "pojun", "pojun.exe"]);
+let FamilyImageRegex = @"(?i)(\b[a-z0-9._-]+/(artex[a-z0-9-]*|scopeweaver|pojun|0x)(:|@|\s|$)|\b(artex|scopeweaver|pojun)(-[a-z0-9-]+)?:(local|latest|v?\d))";
+let FamilyEnvRegex = @"\b(ARTEX|SCOPEWEAVER|POJUN|ZEROX)_(PG_DSN|LLM_[A-Z_]+|SETUP_TOKEN|RUNNER_TOKEN|NOISE_PROFILE|TASK_BUDGET_TOKENS|BIND_ADDR|HTTP_USER_AGENT|ZAP_ENABLED)\b";
+let BackdooredBuildHash = "d5070f52262effe216b840711343bff8f2787f39208d887d8dfd9c673f8d1573";
+let ApprovedRedTeamHosts = dynamic([]);
+union
+    (
+    DeviceProcessEvents
+    | where Timestamp > ago(Lookback)
+    | where FileName in~ (FamilyBinaries)
+        or SHA256 == BackdooredBuildHash
+        or (ProcessCommandLine has_any ("artex", "scopeweaver", "pojun", "kismetpro") and ProcessCommandLine matches regex FamilyImageRegex)
+        or (ProcessCommandLine has_any ("ARTEX_", "SCOPEWEAVER_", "POJUN_", "ZEROX_") and ProcessCommandLine matches regex FamilyEnvRegex)
+        or (ProcessCommandLine has_any ("artex", "scopeweaver", "pojun") and ProcessCommandLine has "Setup token")
+    | project Timestamp, DeviceId, DeviceName
+        , Signal = iif(SHA256 == BackdooredBuildHash, "BACKDOORED BUILD HASH", "Process")
+        , Detail = ProcessCommandLine
+        , Process = FileName, Parent = InitiatingProcessFileName, Account = AccountName
+    ),
+    (
+    DeviceFileEvents
+    | where Timestamp > ago(Lookback)
+    | where SHA256 == BackdooredBuildHash
+    | project Timestamp, DeviceId, DeviceName, Signal = "BACKDOORED BUILD HASH", Detail = FolderPath
+        , Process = InitiatingProcessFileName, Parent = InitiatingProcessParentFileName, Account = InitiatingProcessAccountName
+    ),
+    (
+    DeviceNetworkEvents
+    | where Timestamp > ago(Lookback)
+    | where ActionType == "ListeningConnectionCreated"
+    | where LocalPort in (ConsolePorts)
+    | where InitiatingProcessFileName in~ (FamilyBinaries)
+        or InitiatingProcessCommandLine has_any ("artex", "scopeweaver", "pojun")
+        or (InitiatingProcessFileName =~ "docker-proxy" and LocalPort in (8787, 8788, 9887))
+    | extend Exposure = iif(LocalIP in ("127.0.0.1", "::1"), "loopback only", "ROUTABLE: reachable from the network")
+    | project Timestamp, DeviceId, DeviceName
+        , Signal = iif(InitiatingProcessFileName =~ "docker-proxy", "Listening (docker-proxy, weak)", "Listening")
+        , Detail = strcat(LocalIP, ":", LocalPort, " ", Exposure)
+        , Process = InitiatingProcessFileName, Parent = InitiatingProcessParentFileName, Account = InitiatingProcessAccountName
+    )
+| where DeviceName !in~ (ApprovedRedTeamHosts)
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Signals = make_set(Signal)
+    , Details = make_set(Detail, 20)
+    , Accounts = make_set(Account, 5)
+    by DeviceName
+| extend Backdoored = Signals has "BACKDOORED", Routable = Details has "ROUTABLE"
+| order by Backdoored desc, Routable desc, LastSeen desc

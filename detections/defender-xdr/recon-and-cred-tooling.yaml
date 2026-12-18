@@ -1,0 +1,45 @@
+key: recon-and-cred-tooling
+displayName: "[ARTEX] Recon / credential tooling on a range host"
+isEnabled: true
+description: |-
+  Offensive recon / credential tooling run on range hosts (nmap, masscan, CrackMapExec, impacket,
+  Rubeus, mimikatz, PowerView, Certify, Seatbelt, meterpreter, msfvenom).
+severity: high
+category: CredentialAccess
+mitreTechniques:
+  - T1595
+  - T1558.003
+  - T1003
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where DeviceName startswith RangePrefix
+  | where FileName in~ ("nmap.exe", "masscan.exe", "crackmapexec.exe", "cme.exe", "nxc.exe",
+      "rubeus.exe", "mimikatz.exe", "sharphound.exe", "powerview.ps1", "certify.exe",
+      "seatbelt.exe", "msfvenom.exe", "psexec.exe", "secretsdump.py", "secretsdump.exe")
+     or ProcessCommandLine has_any ("Invoke-Kerberoast", "Get-DomainUser -SPN", "asreproast",
+      "Invoke-Mimikatz", "sekurlsa::", "lsadump::", "DCSync", "meterpreter", "Invoke-BloodHound")
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

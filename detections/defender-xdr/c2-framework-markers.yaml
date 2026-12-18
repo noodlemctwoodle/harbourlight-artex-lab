@@ -1,0 +1,53 @@
+key: c2-framework-markers
+displayName: "[ARTEX] C2 framework markers / signed-binary proxy execution"
+isEnabled: true
+description: |-
+  Markers of a post-exploitation C2 framework (Meterpreter, Cobalt Strike, Sliver, Havoc, Mythic,
+  Covenant, PoshC2) or signed-binary-proxy / injection execution (regsvr32 scrobj, rundll32 or mshta
+  fetching remote script, a LOLBin spawning a shell). ARTEX drops and operates second-stage C2 after
+  a foothold. Host-generic. Tune out legitimate rundll32/regsvr32 callers. Alert-only.
+severity: high
+category: CommandAndControl
+mitreTechniques:
+  - T1218.011
+  - T1218.010
+  - T1071.001
+  - T1055
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | extend cmd = tolower(ProcessCommandLine), p = tolower(InitiatingProcessFileName)
+  | where cmd has_any ("meterpreter", "cobaltstrike", " beacon", "sliver", "/sliver", "donut.exe",
+            "sharpc2", "havoc", "mythic", "covenant", "posh-c2", "poshc2")
+      or (FileName =~ "regsvr32.exe" and cmd has_any ("/i:http", "scrobj.dll", "/u /s /i:"))
+      or (FileName =~ "rundll32.exe" and cmd has_any ("javascript:", "vbscript:", "http://", "https://"))
+      or (FileName =~ "mshta.exe" and cmd has_any ("http://", "https://", "javascript:", "vbscript:"))
+      or (p in~ ("rundll32.exe", "regsvr32.exe", "mshta.exe") and FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe"))
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine,
+            InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

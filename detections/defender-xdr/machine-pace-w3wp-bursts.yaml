@@ -1,0 +1,51 @@
+key: machine-pace-w3wp-bursts
+displayName: "[ARTEX] Machine-pace command bursts from the IIS worker tree"
+isEnabled: true
+description: |-
+  Agentic frameworks issue commands far faster than a human at a web shell. A burst of 6+ distinct
+  commands from the w3wp process tree within a 2-minute window on a range host is a behaviour-based
+  agent signal (Bitdefender recommends behaviour over ARTEX string markers). Lab-scoped to the
+  range hosts. Alert-only.
+severity: medium
+category: Execution
+mitreTechniques:
+  - T1059
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  Account: AccountName
+  DistinctCommands: DistinctCommands
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let Events = DeviceProcessEvents
+      | where Timestamp > ago(1h)
+      | where DeviceName startswith RangePrefix
+      | where InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe"
+      | where FileName !in~ ("conhost.exe", "vbc.exe", "csc.exe", "cvtres.exe", "WerFault.exe")
+      | extend Window = bin(Timestamp, 2m);
+  let Bursts = Events
+      | summarize DistinctCommands = dcount(ProcessCommandLine) by DeviceId, DeviceName, Window
+      | where DistinctCommands >= 6;
+  Events
+  | join kind=inner Bursts on DeviceId, Window
+  | project Timestamp, ReportId, DeviceId, DeviceName, FileName, ProcessCommandLine,
+      InitiatingProcessFileName, AccountName, DistinctCommands, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

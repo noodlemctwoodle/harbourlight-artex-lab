@@ -1,0 +1,48 @@
+key: decoy-file-touch
+# labDecoy: this rule watches decoys planted by the artex-az-lab range itself. It detects nothing
+# useful elsewhere, so the deployers skip it unless deploying to the lab (includeLabDecoyRules /
+# -IncludeLabDecoyRules).
+labDecoy: true
+displayName: "[ARTEX] Decoy / planted file accessed"
+isEnabled: true
+description: |-
+  Decoy / planted file touched on a range host: the web-app connection-string include, the service-
+  desk runbook, the SYSVOL logon script, or the honeypot's non-functional ~/.aws/credentials lure.
+  Reading any of these is strong hands-on-keyboard discovery signal.
+severity: medium
+category: Discovery
+mitreTechniques:
+  - T1552.001
+  - T1083
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - nameColumn: AccountName
+  processes:
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+  files:
+    - nameColumn: FileName
+      directoryColumn: FolderPath
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  ActionType: ActionType
+  FolderPath: FolderPath
+  FileName: FileName
+  ParentProcess: InitiatingProcessFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  DeviceFileEvents
+  | where ActionType in ("FileAccessed", "FileModified", "FileCreated")
+  | where FolderPath has_any ("App_Config\\connectionStrings.config", "servicedesk-runbook.txt",
+      "SYSVOL", "map-apps.bat", ".aws\\credentials", "/opt/backups/.aws/credentials")
+     or FileName in~ ("connectionStrings.config", "servicedesk-runbook.txt", "map-apps.bat", "credentials")
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName = InitiatingProcessAccountName, ActionType, FolderPath, FileName, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountSid, SHA1, InitiatingProcessSHA1

@@ -1,0 +1,53 @@
+key: pass-the-hash
+name: "[ARTEX] Pass-the-hash / overpass-the-hash logon"
+kind: Scheduled
+version: 1.0.0
+severity: High
+description: |-
+  A 4624 logon of type 9 (NewCredentials) with logon process "seclogo" and the Negotiate package —
+  the signature Mimikatz sekurlsa::pth leaves when running a process with an injected NTLM hash
+  (pass-the-hash / overpass-the-hash). Low false-positive. Generic. Alert-only.
+requiredDataConnectors:
+  - connectorId: SecurityEvents
+    dataTypes:
+      - SecurityEvent
+queryFrequency: PT1H
+queryPeriod: PT1H
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - LateralMovement
+  - CredentialAccess
+relevantTechniques:
+  - T1550.002
+customDetails:
+  LogonType: LogonType
+  LogonProcessName: LogonProcessName
+  AuthPkg: AuthPkg
+  ProcessName: ProcessName
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: Computer
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: Account
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: false
+query: |-
+  SecurityEvent
+  | where EventID == 4624
+  | extend LogonType = toint(column_ifexists("LogonType", int(null)))
+  | extend LogonProcessName = tostring(column_ifexists("LogonProcessName", ""))
+  | extend AuthPkg = tostring(column_ifexists("AuthenticationPackageName", ""))
+  | where LogonType == 9
+  | where LogonProcessName =~ "seclogo"
+  | where AuthPkg =~ "Negotiate"
+  | extend Account = tostring(column_ifexists("TargetUserName", ""))
+  | where isnotempty(Account) and Account !endswith "$"
+  | project TimeGenerated, Computer, Account, LogonType, LogonProcessName, AuthPkg,
+            ProcessName = tostring(column_ifexists("ProcessName", ""))

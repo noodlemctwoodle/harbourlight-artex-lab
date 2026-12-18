@@ -1,0 +1,48 @@
+key: llm-api-from-range-host
+displayName: "[ARTEX] LLM API traffic from a range host"
+isEnabled: true
+description: |-
+  Outbound LLM API traffic (OpenAI / Anthropic / DeepSeek / Moonshot / Gemini / OpenRouter / ...
+  or a self-hosted Ollama on :11434) from a range host that has no reason to call one. Covers a
+  compromised server used as an agent host, or an ARTEX console stood up on the range. The
+  platform's own LLM calls run off-range. Lab-scoped to the range hosts. Alert-only.
+severity: medium
+category: CommandAndControl
+mitreTechniques:
+  - T1071.001
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+  processes:
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+customDetails:
+  Endpoint: Endpoint
+  RemotePort: RemotePort
+  ParentProcess: InitiatingProcessFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+  FromWebWorker: FromWebWorker
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let LlmEndpoints = dynamic([
+      "api.openai.com", "api.anthropic.com", "api.deepseek.com", "api.moonshot.ai", "api.moonshot.cn",
+      "generativelanguage.googleapis.com", "openrouter.ai", "api.together.xyz", "api.groq.com",
+      "api.mistral.ai", "api.x.ai", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com",
+      "api.siliconflow.cn", "api.siliconflow.com", "api.fireworks.ai", "api.cohere.com",
+      "api.perplexity.ai", "open.bigmodel.cn", "openai.azure.com"
+      ]);
+  DeviceNetworkEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where RemoteUrl has_any (LlmEndpoints) or RemotePort == 11434
+  | extend FromWebWorker = InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe"
+  | project Timestamp, ReportId, DeviceId, DeviceName,
+      Endpoint = coalesce(RemoteUrl, strcat(RemoteIP, ":", RemotePort)), RemotePort,
+      InitiatingProcessFileName, InitiatingProcessCommandLine, FromWebWorker, InitiatingProcessAccountSid, InitiatingProcessSHA1

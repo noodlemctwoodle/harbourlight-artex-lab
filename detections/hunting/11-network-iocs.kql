@@ -1,0 +1,51 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 11. Network IOCs (retro hunt, will age)                                          [XDR]
+//     Sources: eSentire, Field Effect, Binary Defense, Sophos; "Hounded" (a rebranded
+//     ARTEX) infrastructure from Microsoft's 1 Dec post via secondary reporting. Check the
+//     vendor posts for updates before relying on this list.
+let Lookback = 30d;
+let IocIPs = dynamic([
+    "179.43.140.215"      // ARTEX panel and exploit source (eSentire)
+    , "179.43.175.22"     // FleetAgent / v8agent C2, also via nip.io
+    , "103.96.1.40"       // exploit source, Cobalt Strike delivery
+    , "38.33.137.0/24"    // Cobalt Strike C2 range (38.33.137.165)
+    , "180.71.194.241"    // XMRig dropper, also written as decimal 3024601841
+    , "134.255.225.217"   // XMRig config
+    , "38.242.137.130"    // XMRig
+    , "132.243.175.158"   // Nim backdoor (finalnimagent.exe), port 8008
+    , "172.86.85.103"     // machineKey theft requests
+    , "23.166.88.6"       // exploit source (Field Effect)
+    , "38.114.120.119"    // exploit source (Field Effect)
+    , "149.104.111.71"    // Variant D staging
+    , "45.248.9.172"      // cve.exe staging, port 8518
+    , "45.86.68.64"       // script host (1.ps1)
+    , "129.226.91.205"    // PowerShell reverse shell, port 8081
+    , "2.26.80.51"        // "Hounded" (rebranded ARTEX) infrastructure (Microsoft, 1 Dec)
+    ]);
+let IocDomains = dynamic(["un.info.np", "plexmex1bcd.tech", "internet-money.xyz"]);
+let WatchDomains = dynamic(["filebin.net", "nip.io"]);
+let SuspectPorts = dynamic([1999, 4999, 5999, 8008, 8518, 9999, 21053]);
+let IISServers = DeviceProcessEvents
+    | where Timestamp > ago(30d)
+    | where FileName =~ "w3wp.exe"
+    | distinct DeviceId;
+DeviceNetworkEvents
+| where Timestamp > ago(Lookback)
+| where ipv4_is_in_any_range(RemoteIP, IocIPs)
+    or RemoteUrl has_any (IocDomains)
+    or (DeviceId in (IISServers)
+        and (RemoteUrl has_any (WatchDomains)
+            or (ActionType == "ConnectionSuccess" and RemotePort in (SuspectPorts))))
+| extend Direction = iif(ActionType == "InboundConnectionAccepted", "Inbound", "Outbound")
+| extend IocMatch = ipv4_is_in_any_range(RemoteIP, IocIPs) or RemoteUrl has_any (IocDomains)
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Connections = count()
+    , Ports = make_set(RemotePort)
+    , Urls = make_set(RemoteUrl, 10)
+    , Processes = make_set(InitiatingProcessFileName)
+    by DeviceName, RemoteIP, Direction, IocMatch
+| order by IocMatch desc, FirstSeen asc

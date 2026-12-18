@@ -1,0 +1,45 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 19. Failed requests mutated at machine speed, then a success              [Sentinel]
+//     FBI: "higher speed decisions, rapid modifications of failed requests". Same client,
+//     same path, many distinct query strings, mostly errors, a few seconds apart.
+//     FailedThenSucceeded = the agent found the variant that works.
+//     Limitation: POST bodies aren't in these logs, so body-only mutation is missed.
+let Lookback = 7d;
+let Window = 5m;
+let MinVariants = 10;
+let MinFailures = 8;
+let MaxSecondsPerRequest = 3.0;
+let ApprovedScanners = dynamic([]);
+let WebLogs = (lookback: timespan) {
+    union isfuzzy=true
+        (W3CIISLog | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host = Computer, ClientIP = cIP, Method = csMethod, Path = csUriStem
+                , Query = iif(csUriQuery == "-", "", csUriQuery), Status = toint(scStatus), UserAgent = replace_string(csUserAgent, "+", " ")),
+        (AppServiceHTTPLogs | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host = CsHost, ClientIP = CIp, Method = CsMethod, Path = CsUriStem
+                , Query = CsUriQuery, Status = toint(ScStatus), UserAgent),
+        (AGWAccessLogs | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host, ClientIP = ClientIp, Method = HttpMethod, Path = tostring(split(RequestUri, "?")[0])
+                , Query = extract(@"\?(.*)$", 1, RequestUri), Status = toint(HttpStatus), UserAgent)
+};
+WebLogs(Lookback)
+| where ClientIP !in (ApprovedScanners)
+| where isnotempty(Query)
+| summarize
+    Requests = count()
+    , Variants = dcount(Query)
+    , Failures = countif(Status >= 400)
+    , Successes = countif(Status between (200 .. 299))
+    , Statuses = make_set(Status)
+    , Start = min(TimeGenerated)
+    , End = max(TimeGenerated)
+    , SampleQueries = make_set(substring(Query, 0, 200), 15)
+    , UserAgents = make_set(UserAgent, 5)
+    by ClientIP, Host, Path, WindowStart = bin(TimeGenerated, Window)
+| where Variants >= MinVariants and Failures >= MinFailures
+| extend SecondsPerRequest = round(todouble(datetime_diff("second", End, Start)) / Requests, 2)
+| where SecondsPerRequest <= MaxSecondsPerRequest
+| extend FailedThenSucceeded = Successes > 0
+| order by FailedThenSucceeded desc, Variants desc

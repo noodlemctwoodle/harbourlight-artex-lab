@@ -1,0 +1,50 @@
+key: exfil-to-anon-host
+displayName: "[ARTEX] Exfiltration to an anonymous file-sharing / webhook host"
+isEnabled: true
+description: |-
+  A host connecting to an anonymous file-sharing, paste or webhook service (transfer.sh, file.io,
+  gofile, 0x0.st, pastebin, webhook.site, pipedream, catbox, bashupload, ...) — common ARTEX
+  exfiltration / callback channels. Scope to server subnets and allowlist sanctioned SaaS. Host-
+  generic. Alert-only.
+severity: medium
+category: Exfiltration
+mitreTechniques:
+  - T1567.002
+  - T1048
+  - T1041
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+  processes:
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+  ips:
+    - addressColumn: RemoteIP
+  urls:
+    - addressColumn: RemoteUrl
+customDetails:
+  RemoteUrl: RemoteUrl
+  RemoteIP: RemoteIP
+  RemotePort: RemotePort
+  ParentProcess: InitiatingProcessFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let ExfilHosts = dynamic([
+      "transfer.sh", "anonfiles.com", "file.io", "gofile.io", "0x0.st", "pastebin.com", "paste.ee",
+      "hastebin.com", "ghostbin.com", "webhook.site", "pipedream.net", "requestbin", "ufile.io",
+      "temp.sh", "bashupload.com", "oshi.at", "catbox.moe", "litterbox.catbox.moe", "tmpfiles.org",
+      "controlc.com", "dpaste.com", "privatebin", "filebin.net"]);
+  DeviceNetworkEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where RemoteUrl has_any (ExfilHosts)
+  | project Timestamp, ReportId, DeviceId, DeviceName, RemoteUrl, RemoteIP, RemotePort,
+            InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountSid, InitiatingProcessSHA1

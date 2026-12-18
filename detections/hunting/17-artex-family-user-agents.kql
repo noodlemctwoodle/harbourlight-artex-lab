@@ -1,0 +1,62 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 17. ARTEX-family clients anywhere they leave a User-Agent                 [Sentinel]
+//     "ARTEX-Assessment/1.0" is the OPT-IN label for authorised tests: match it to an
+//     engagement record, don't treat it as hostile on its own. "artex-update-check"
+//     outbound means an ARTEX install on YOUR side. Also: artex-enrich/*, norma/*,
+//     spa-api-recon (Microsoft, ReversingLabs), FBI example "artex-auth-pentest".
+let Lookback = 14d;
+let ArtexUA = @"(?i)(\bartex[-_/]|\bnorma/\d|spa-api-recon|\bscopeweaver\b|\bpojun\b)";
+let Terms = dynamic(["artex", "norma", "spa-api-recon", "scopeweaver", "pojun"]);
+union isfuzzy=true
+    (
+    W3CIISLog
+    | where TimeGenerated > ago(Lookback)
+    | where csUserAgent has_any (Terms)
+    | project TimeGenerated, Source = "W3CIISLog", Host = Computer, ClientIP = cIP
+        , UserAgent = replace_string(csUserAgent, "+", " "), Request = strcat(csMethod, " ", csUriStem), Result = scStatus
+    ),
+    (
+    AppServiceHTTPLogs
+    | where TimeGenerated > ago(Lookback)
+    | where UserAgent has_any (Terms)
+    | project TimeGenerated, Source = "AppServiceHTTPLogs", Host = CsHost, ClientIP = CIp
+        , UserAgent, Request = strcat(CsMethod, " ", CsUriStem), Result = tostring(ScStatus)
+    ),
+    (
+    AGWAccessLogs
+    | where TimeGenerated > ago(Lookback)
+    | where UserAgent has_any (Terms)
+    | project TimeGenerated, Source = "AGWAccessLogs", Host, ClientIP = ClientIp
+        , UserAgent, Request = strcat(HttpMethod, " ", RequestUri), Result = tostring(HttpStatus)
+    ),
+    (
+    CommonSecurityLog
+    | where TimeGenerated > ago(Lookback)
+    | where RequestClientApplication has_any (Terms)
+    | project TimeGenerated, Source = strcat("CEF: ", DeviceVendor, " ", DeviceProduct), Host = DestinationHostName, ClientIP = SourceIP
+        , UserAgent = RequestClientApplication, Request = strcat(RequestMethod, " ", RequestURL), Result = DeviceAction
+    ),
+    (
+    union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs
+    | where TimeGenerated > ago(Lookback)
+    | where UserAgent has_any (Terms)
+    | project TimeGenerated, Source = "Entra sign-in", Host = AppDisplayName, ClientIP = IPAddress
+        , UserAgent, Request = UserPrincipalName, Result = ResultType
+    )
+| where UserAgent matches regex ArtexUA
+| extend Engagement = extract(@"engagement=([A-Za-z0-9._-]+)", 1, UserAgent)
+| extend Kind = case(
+    UserAgent has "ARTEX-Assessment", "Declared assessment: check the engagement record"
+    , UserAgent has "artex-update-check", "ARTEX update check: an ARTEX install on this side"
+    , "ARTEX-family client: investigate"
+    )
+| summarize
+    FirstSeen = min(TimeGenerated)
+    , LastSeen = max(TimeGenerated)
+    , Events = count()
+    , Requests = make_set(Request, 20)
+    , Results = make_set(Result, 10)
+    by Kind, Source, Host, ClientIP, UserAgent, Engagement
+| order by Kind desc, LastSeen desc

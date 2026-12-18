@@ -1,0 +1,50 @@
+key: security-tool-tampering
+displayName: "[ARTEX] Security tooling tampering or log clearing"
+isEnabled: true
+description: |-
+  Commands that disable Defender, add AV exclusions, stop/delete security services, or clear event
+  logs — anti-forensic / defense-evasion steps after a foothold. Command-line based so it works
+  without registry-audit dependencies. Host-generic. Alert-only.
+severity: high
+category: DefenseEvasion
+mitreTechniques:
+  - T1562.001
+  - T1070.001
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | extend cmd = tolower(ProcessCommandLine)
+  | where (FileName in~ ("powershell.exe", "pwsh.exe") and cmd has_any (
+              "set-mppreference", "add-mppreference", "-exclusionpath", "-exclusionprocess",
+              "-exclusionextension", "-disablerealtimemonitoring", "-disableioavprotection"))
+      or (FileName =~ "wevtutil.exe" and cmd has_any (" cl ", "clear-log", " cl\t"))
+      or (FileName in~ ("sc.exe", "net.exe", "net1.exe") and cmd has_any ("windefend", "sense", "wdnissvc", "securityhealthservice")
+            and cmd has_any ("stop", "disabled", "delete", "config"))
+      or (FileName =~ "reg.exe" and cmd has "windows defender" and cmd has_any ("disableantispyware", "exclusions"))
+      or (FileName =~ "powershell.exe" and cmd has_any ("clear-eventlog", "remove-eventlog", "limit-eventlog"))
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

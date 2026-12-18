@@ -1,0 +1,46 @@
+key: webshell-write-generic
+displayName: "[ARTEX] Web shell written to a web-content directory"
+isEnabled: true
+description: |-
+  A server-side script file (.aspx/.ashx/.asp/.jsp/.php/.cshtml ...) created or modified under a web
+  content root by a web worker, shell or scripting host — a web shell being planted. Host-generic
+  across IIS / Apache / Tomcat / nginx+PHP / Node. Alert-only.
+severity: high
+category: Persistence
+mitreTechniques:
+  - T1505.003
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+  files:
+    - nameColumn: FileName
+      directoryColumn: FolderPath
+      sha1Column: SHA1
+customDetails:
+  FolderPath: FolderPath
+  FileName: FileName
+  ActionType: ActionType
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let WebRoots = dynamic(["inetpub\\wwwroot", "\\wwwroot\\", "\\htdocs\\", "\\webapps\\", "\\www\\", "\\public_html\\", "\\app\\views\\"]);
+  let ShellExt = dynamic([".aspx", ".ashx", ".asmx", ".asp", ".jsp", ".jspx", ".php", ".phtml", ".cshtml", ".war"]);
+  DeviceFileEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where ActionType in ("FileCreated", "FileModified")
+  | where FolderPath has_any (WebRoots)
+  | extend ext = tolower(strcat(".", tostring(split(FileName, ".")[-1])))
+  | where ext in~ (ShellExt)
+  | where InitiatingProcessFileName in~ ("w3wp.exe", "php-cgi.exe", "java.exe", "node.exe", "cmd.exe",
+        "powershell.exe", "pwsh.exe", "tomcat.exe", "httpd.exe", "nginx.exe")
+  | project Timestamp, ReportId, DeviceId, DeviceName, FolderPath, FileName, ActionType,
+            InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, SHA1, InitiatingProcessSHA1

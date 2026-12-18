@@ -1,0 +1,39 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 25. LLM API traffic from servers that have no reason to make it                [XDR]
+//     Strobes: outbound connections to LLM endpoints from hosts with no reason to make
+//     them. Covers a compromised server used as an agent host, and an ARTEX console
+//     somebody stood up on a server. Ollama's default port 11434 is included for
+//     self-hosted models. Add your AI-enabled apps to the Approved lists.
+let Lookback = 14d;
+let LlmEndpoints = dynamic([
+    "api.openai.com", "api.anthropic.com", "api.deepseek.com", "api.moonshot.ai", "api.moonshot.cn"
+    , "generativelanguage.googleapis.com", "openrouter.ai", "api.together.xyz", "api.groq.com"
+    , "api.mistral.ai", "api.x.ai", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"
+    , "api.siliconflow.cn", "api.siliconflow.com", "api.fireworks.ai", "api.cohere.com"
+    , "api.perplexity.ai", "open.bigmodel.cn", "openai.azure.com"
+    ]);
+let ApprovedAiHosts = dynamic([]);
+let ApprovedAiProcesses = dynamic([]);
+let Servers = DeviceInfo
+    | where Timestamp > ago(7d)
+    | summarize arg_max(Timestamp, DeviceType, OSPlatform) by DeviceId
+    | where DeviceType =~ "Server" or OSPlatform has "Server"
+    | project DeviceId;
+DeviceNetworkEvents
+| where Timestamp > ago(Lookback)
+| where RemoteUrl has_any (LlmEndpoints) or RemotePort == 11434
+| where DeviceId in (Servers)
+| where DeviceName !in~ (ApprovedAiHosts) and InitiatingProcessFileName !in~ (ApprovedAiProcesses)
+| extend FromWebWorker = InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe"
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Connections = count()
+    , Endpoints = make_set(coalesce(RemoteUrl, strcat(RemoteIP, ":", RemotePort)), 10)
+    , Processes = make_set(InitiatingProcessFileName, 10)
+    , CommandLines = make_set(InitiatingProcessCommandLine, 5)
+    , FromWebWorker = max(toint(FromWebWorker))
+    by DeviceName
+| order by FromWebWorker desc, Connections desc

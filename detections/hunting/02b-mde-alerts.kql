@@ -1,0 +1,43 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 2b. Defender for Endpoint alerts Microsoft lists for this activity               [XDR]
+//     "Publicly disclosed ASP.NET machine key" is informational: the server uses a key
+//     that is in a public list. Treat it as a rotate-now finding, not proof of attack.
+let Lookback = 14d;
+let AlertTitles = dynamic([
+    "IIS worker process loaded suspicious .NET assembly"
+    , "Possible IIS compromise"
+    , "Possible IIS web shell"
+    , "Suspicious behavior by Web server process"
+    , "Suspicious web shell detected"
+    , "Possible web server post-exploitation activity"
+    , "Possible web shell file and post-exploitation activity"
+    , "Possible web shell installation"
+    , "Potential human-operated malicious activity"
+    , "Process loaded suspicious .NET assembly"
+    , "Suspicious processes indicative of a web shell"
+    , "Suspicious w3wp.exe activity in Exchange"
+    , "Suspicious IIS worker process behavior"
+    , "Possible exploitation of Exchange Server vulnerabilities"
+    , "Possible exploitation of SharePoint server vulnerabilities"
+    , "Potential ASP.NET path-handling abuse detected"
+    , "Publicly disclosed ASP.NET machine key"
+    ]);
+AlertInfo
+| where Timestamp > ago(Lookback)
+| where Title in~ (AlertTitles)
+| join kind=inner (
+    AlertEvidence
+    | where Timestamp > ago(Lookback)
+    | where EntityType == "Machine"
+    | distinct AlertId, DeviceId, DeviceName
+    ) on AlertId
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , AlertCount = dcount(AlertId)
+    , Titles = make_set(Title)
+    , Sources = make_set(ServiceSource)
+    by DeviceName
+| order by AlertCount desc

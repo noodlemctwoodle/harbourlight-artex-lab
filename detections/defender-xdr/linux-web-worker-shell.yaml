@@ -1,0 +1,68 @@
+key: linux-web-worker-shell
+displayName: "[ARTEX] Linux web worker spawned a shell running recon or tooling"
+isEnabled: true
+description: |-
+  A Linux web worker (php-fpm, php-cgi, nginx, Apache, uwsgi, gunicorn, Node, Java) or a web service
+  account (www-data, nginx, apache) starting a shell that then runs discovery, file-read, download,
+  scripting or pivot tooling (id, whoami, uname, cat, grep, curl, wget, nc, python, smbclient...).
+  This is OS command injection or a web shell on a Linux host, the Linux twin of the w3wp rule.
+  The w3wp rule only lists Windows binaries, so it cannot see this. Validated on a lab nginx/php-fpm host: matched
+  a command injection (php-fpm8.1 -> dash -> id / grep .env) and nothing else in 30 days.
+  Alert-only.
+severity: high
+category: Execution
+mitreTechniques:
+  - T1190
+  - T1059.004
+  - T1505.003
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+      nameColumn: InitiatingProcessAccountName
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+  GrandparentProcess: InitiatingProcessParentFileName
+  ParentAccount: InitiatingProcessAccountName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let WebWorkers = dynamic(["php-fpm", "php-fpm7.4", "php-fpm8.0", "php-fpm8.1", "php-fpm8.2", "php-fpm8.3", "php-cgi", "php",
+      "nginx", "apache2", "httpd", "lighttpd", "caddy", "uwsgi", "gunicorn", "node", "java", "tomcat9", "tomcat10"]);
+  let WebAccounts = dynamic(["www-data", "nginx", "apache", "http", "tomcat", "tomcat9", "nobody"]);
+  let Shells = dynamic(["sh", "dash", "bash", "zsh", "ash", "busybox"]);
+  let SuspChildren = dynamic(["id", "whoami", "uname", "hostname", "ifconfig", "ip", "netstat", "ss", "ps",
+      "cat", "ls", "find", "grep", "env", "printenv", "curl", "wget", "nc", "ncat", "netcat", "socat",
+      "python", "python3", "perl", "ruby", "base64", "openssl", "chmod", "crontab", "ssh", "smbclient",
+      "nmap", "getent", "sudo", "su", "mysql", "psql", "tar", "zip"]);
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where InitiatingProcessFileName in~ (Shells)
+  | where InitiatingProcessParentFileName in~ (WebWorkers)
+      or (InitiatingProcessAccountName in~ (WebAccounts)
+          and InitiatingProcessParentFileName !in~ ("cron", "systemd", "sshd", "sudo", "su", "login"))
+  | where FileName in~ (SuspChildren) or FileName in~ (Shells)
+  | where not(ProcessCommandLine has_any ("/usr/sbin/sendmail", "/usr/lib/sendmail", "/usr/sbin/logrotate"))
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine,
+            InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessParentFileName,
+            InitiatingProcessAccountName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

@@ -1,0 +1,30 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 1. Exposure: devices missing the fixes, and whether they actually run IIS   [XDR-only]
+//    NemesIIS = 8 Dec .NET Framework update, CVE-2026-105519 = 10 Dec OOB Windows update
+//    (KB5143580 Server 2025, KB5143584 Server 2022, KB5143581/2 for 1607/1809 builds),
+//    IIS2Bleed = 8 Dec Windows cumulative update. Servers need all three plus a reboot.
+//    Workstations with RunsIIS = false are usually Visual Studio / IIS Express installs.
+let IISHosts = DeviceProcessEvents
+    | where Timestamp > ago(7d)
+    | where FileName =~ "w3wp.exe"
+    | summarize AppPools = make_set(extract(@"-ap\s+""([^""]+)""", 1, ProcessCommandLine), 50) by DeviceId;
+DeviceTvmSoftwareVulnerabilities
+| where CveId in ("CVE-2026-142748", "CVE-2026-105519", "CVE-2026-145705")
+| summarize
+    MissingCves = make_set(CveId)
+    , Software = make_set(strcat(SoftwareName, " ", SoftwareVersion))
+    , RecommendedUpdates = make_set(RecommendedSecurityUpdate)
+    by DeviceId, DeviceName, OSPlatform
+| join kind=leftouter IISHosts on DeviceId
+| extend RunsIIS = coalesce(array_length(AppPools), 0) > 0
+| project
+    DeviceName
+    , OSPlatform
+    , RunsIIS
+    , MissingCves
+    , AppPools
+    , Software
+    , RecommendedUpdates
+| order by RunsIIS desc, array_length(MissingCves) desc

@@ -1,0 +1,39 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 8. Web shells and script files written to web roots                              [XDR]
+//    Known names: sh.aspx (Office Web Apps root; Microsoft saw ARTEX try it via srv.exe),
+//    ant.aspx (AntSword), shell.aspx, default_jsbg.ashx, w<8 hex>.aspx (certutil drop),
+//    _vti_*.aspx (Huntress), .q7x handlers registered in web.config, default.aspx
+//    overwritten and backdated. Add your own deployment tooling to KnownDeployers.
+let Lookback = 14d;
+let WebRoots = dynamic([@"\inetpub\", @"\Office Web Apps\", @"\FrontEnd\HttpProxy\", @"\ClientAccess\", @"\Web Server Extensions\"]);
+let ScriptExtensions = dynamic(["aspx", "ashx", "asmx", "asax", "svc", "soap", "q7x", "config"]);
+let KnownDeployers = dynamic(["msdeploy.exe", "msiexec.exe", "TiWorker.exe", "TrustedInstaller.exe", "ExSetup.exe", "setup.exe", "psconfigui.exe", "PSConfig.exe"]);
+let ShellNameRegex = @"(?i)^(sh|ant|shell|cmd|default_jsbg|w[0-9a-f]{8}|_vti_\w*)\.(aspx|ashx)$";
+let InterpreterParents = dynamic(["w3wp.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "certutil.exe", "curl.exe", "bitsadmin.exe", "srv.exe"]);
+DeviceFileEvents
+| where Timestamp > ago(Lookback)
+| where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+| where FolderPath has_any (WebRoots)
+| extend Ext = tolower(extract(@"\.([^.\\]+)$", 1, FileName))
+| where Ext in (ScriptExtensions)
+| where InitiatingProcessFileName !in~ (KnownDeployers)
+| extend Suspicion = case(
+    FileName matches regex ShellNameRegex, "1 High: known web shell name"
+    , InitiatingProcessFileName in~ (InterpreterParents), "1 High: written by w3wp or a shell/LOLBin"
+    , Ext == "q7x", "1 High: .q7x handler"
+    , Ext == "config", "2 Medium: config changed (check for new handlers/modules)"
+    , "3 Low: script file change"
+    )
+| project
+    Timestamp
+    , DeviceName
+    , Suspicion
+    , ActionType
+    , FolderPath
+    , SHA256
+    , InitiatingProcessFileName
+    , InitiatingProcessCommandLine
+    , InitiatingProcessParentFileName
+| order by Suspicion asc, Timestamp asc

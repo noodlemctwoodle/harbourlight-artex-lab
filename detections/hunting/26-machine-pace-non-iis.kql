@@ -1,0 +1,31 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 26. Machine-pace commands from non-IIS web servers                             [XDR]
+//     Section 15a for everything that isn't w3wp: nginx, Apache, PHP-FPM, Tomcat, Node
+//     running as a service account. CrowdStrike: 83% of ARTEX incidents had initial
+//     access at the application layer, not just IIS.
+let Lookback = 14d;
+let BurstWindow = 2m;
+let MinDistinctCommands = 6;
+let WebServerProcesses = dynamic(["nginx", "httpd", "apache2", "php-fpm", "php-fpm8.1", "php-fpm8.2", "php-cgi.exe", "httpd.exe", "nginx.exe", "tomcat9"]);
+let ServiceAccounts = dynamic(["www-data", "nginx", "apache", "tomcat", "nobody", "IUSR", "node"]);
+let Shells = dynamic(["sh", "bash", "dash", "zsh", "cmd.exe", "powershell.exe", "pwsh.exe", "python3", "python", "perl"]);
+DeviceProcessEvents
+| where Timestamp > ago(Lookback)
+| where InitiatingProcessFileName in~ (WebServerProcesses)
+    or InitiatingProcessParentFileName in~ (WebServerProcesses)
+    or (InitiatingProcessAccountName in~ (ServiceAccounts) and InitiatingProcessFileName in~ ("java", "node", "java.exe", "node.exe"))
+| where FileName in~ (Shells) or InitiatingProcessFileName in~ (Shells)
+| summarize
+    Executions = count()
+    , DistinctCommands = dcount(ProcessCommandLine)
+    , Binaries = make_set(FileName)
+    , Commands = make_set(ProcessCommandLine, 30)
+    , Accounts = make_set(AccountName, 5)
+    , Start = min(Timestamp)
+    , End = max(Timestamp)
+    by DeviceName, WindowStart = bin(Timestamp, BurstWindow)
+| where DistinctCommands >= MinDistinctCommands
+| extend SpanSeconds = datetime_diff("second", End, Start)
+| order by DistinctCommands desc

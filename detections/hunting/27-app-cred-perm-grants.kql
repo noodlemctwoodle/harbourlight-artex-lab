@@ -1,0 +1,35 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 27. Credentials and permissions added to several apps in one sitting      [Sentinel]
+//     Microsoft: Storm-0940 "achieved privileged cloud persistence at many organizations
+//     in a brief time"; Strobes: access came through OAuth apps with standing permissions.
+//     An agent working through apps adds secrets, owners or role assignments to several
+//     of them within minutes.
+let Lookback = 14d;
+let Window = 15m;
+let MinTargets = 3;
+AuditLogs
+| where TimeGenerated > ago(Lookback)
+| where OperationName has "Certificates and secrets management"
+    or OperationName in (
+        "Add service principal credentials"
+        , "Add owner to application"
+        , "Add owner to service principal"
+        , "Add app role assignment to service principal"
+        , "Add delegated permission grant"
+        , "Consent to application"
+        )
+| extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName), tostring(InitiatedBy.app.servicePrincipalId))
+| extend ActorIP = tostring(InitiatedBy.user.ipAddress)
+| extend Target = tostring(TargetResources[0].displayName)
+| summarize
+    Changes = count()
+    , Targets = dcount(Target)
+    , TargetList = make_set(Target, 25)
+    , Operations = make_set(OperationName)
+    , Start = min(TimeGenerated)
+    , End = max(TimeGenerated)
+    by Actor, ActorIP, WindowStart = bin(TimeGenerated, Window)
+| where Targets >= MinTargets
+| order by Targets desc

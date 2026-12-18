@@ -1,0 +1,75 @@
+key: artex-family-on-host
+displayName: "[ARTEX] ARTEX / fork binary, image or console on a range host"
+isEnabled: true
+description: |-
+  ARTEX / ScopeWeaver / Pojun / 0x / ARTEX-Pro binaries, container images, env-var prefixes, a
+  known backdoored build hash, or a console / recording-proxy / runner port (8787/8788/8789, 0x
+  9887/9888) bound on a range host. On a range host this is hands-on tooling, not the platform's
+  own control plane (which runs off-range); a routable listener is worse than loopback. Lab-scoped
+  to the range hosts. Alert-only.
+severity: high
+category: Execution
+mitreTechniques:
+  - T1588.002
+  - T1059
+  - T1105
+period: 24H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+  ips:
+    - addressColumn: RemoteIP
+customDetails:
+  Signal: Signal
+  Detail: Detail
+  Process: Process
+  Parent: Parent
+  Account: Account
+  RemoteIP: RemoteIP
+  RemotePort: RemotePort
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let ConsolePorts = dynamic([8787, 8788, 8789, 9887, 9888]);
+  let FamilyBinaries = dynamic(["artex", "artex.exe", "artex-exec-wrap", "artex-nmap", "artex-runner", "scopeweaver", "scopeweaver.exe", "pojun", "pojun.exe"]);
+  let FamilyImageRegex = @"(?i)(\b[a-z0-9._-]+/(artex[a-z0-9-]*|scopeweaver|pojun|0x)(:|@|\s|$)|\b(artex|scopeweaver|pojun)(-[a-z0-9-]+)?:(local|latest|v?\d))";
+  let FamilyEnvRegex = @"\b(ARTEX|SCOPEWEAVER|POJUN|ZEROX)_(PG_DSN|LLM_[A-Z_]+|SETUP_TOKEN|RUNNER_TOKEN|NOISE_PROFILE|TASK_BUDGET_TOKENS|BIND_ADDR|HTTP_USER_AGENT|ZAP_ENABLED)\b";
+  let BackdooredBuildHash = "d5070f52262effe216b840711343bff8f2787f39208d887d8dfd9c673f8d1573";
+  union
+      (
+      DeviceProcessEvents
+      | where Timestamp > ago(24h) | where DeviceName startswith RangePrefix
+      | where FileName in~ (FamilyBinaries)
+          or SHA256 == BackdooredBuildHash
+          or (ProcessCommandLine has_any ("artex", "scopeweaver", "pojun", "kismetpro") and ProcessCommandLine matches regex FamilyImageRegex)
+          or (ProcessCommandLine has_any ("ARTEX_", "SCOPEWEAVER_", "POJUN_", "ZEROX_") and ProcessCommandLine matches regex FamilyEnvRegex)
+          or (ProcessCommandLine has_any ("artex", "scopeweaver", "pojun") and ProcessCommandLine has "Setup token")
+      | project Timestamp, ReportId, DeviceId, DeviceName,
+          Signal = iif(SHA256 == BackdooredBuildHash, "BACKDOORED BUILD HASH", "Process"),
+          Detail = ProcessCommandLine, Process = FileName, Parent = InitiatingProcessFileName, Account = AccountName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1
+      ),
+      (
+      DeviceFileEvents
+      | where Timestamp > ago(24h) | where DeviceName startswith RangePrefix
+      | where SHA256 == BackdooredBuildHash
+      | project Timestamp, ReportId, DeviceId, DeviceName, Signal = "BACKDOORED BUILD HASH",
+          Detail = FolderPath, Process = InitiatingProcessFileName, Parent = InitiatingProcessParentFileName, Account = InitiatingProcessAccountName, InitiatingProcessAccountSid, SHA1, InitiatingProcessSHA1
+      ),
+      (
+      DeviceNetworkEvents
+      | where Timestamp > ago(24h) | where DeviceName startswith RangePrefix
+      | where ActionType == "ListeningConnectionCreated"
+      | where LocalPort in (ConsolePorts)
+      | where InitiatingProcessFileName in~ (FamilyBinaries)
+          or InitiatingProcessCommandLine has_any ("artex", "scopeweaver", "pojun")
+          or (InitiatingProcessFileName =~ "docker-proxy" and LocalPort in (8787, 8788, 9887))
+      | extend Exposure = iif(LocalIP in ("127.0.0.1", "::1"), "loopback only", "ROUTABLE")
+      | project Timestamp, ReportId, DeviceId, DeviceName, Signal = "Listening",
+          Detail = strcat(LocalIP, ":", LocalPort, " ", Exposure), Process = InitiatingProcessFileName, Parent = InitiatingProcessParentFileName, Account = InitiatingProcessAccountName, InitiatingProcessAccountSid, InitiatingProcessSHA1, RemoteIP, RemotePort
+      )

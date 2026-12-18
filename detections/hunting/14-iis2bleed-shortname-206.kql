@@ -1,0 +1,36 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 14. IIS2Bleed: 8.3 short-name 404s followed by 206 partial content           [Sentinel]
+//     Binary Defense: 404 for names like WEB~1.CON, then 206 to the same client.
+//     Short-name 404s alone are common scanner noise. Not reported exploited ITW.
+//     The multipart Content-Range tell is only visible on a TLS-terminating proxy.
+let Lookback = 14d;
+let ShortName404 = W3CIISLog
+    | where TimeGenerated > ago(Lookback)
+    | where scStatus == "404"
+    | where csUriStem matches regex @"~\d"
+    | project
+        Computer
+        , cIP
+        , ShortNameTime = TimeGenerated
+        , ShortNameUri = csUriStem;
+W3CIISLog
+| where TimeGenerated > ago(Lookback)
+| where scStatus == "206"
+| project
+    Computer
+    , cIP
+    , RangeTime = TimeGenerated
+    , RangeUri = csUriStem
+    , csUserAgent
+| join kind=inner ShortName404 on Computer, cIP
+| where RangeTime between (ShortNameTime .. (ShortNameTime + 10m))
+| summarize
+    FirstSeen = min(ShortNameTime)
+    , ShortNameProbes = make_set(ShortNameUri, 10)
+    , PartialContentUris = make_set(RangeUri, 10)
+    , PartialResponses = count()
+    , UserAgents = make_set(csUserAgent, 5)
+    by Computer, cIP
+| order by PartialResponses desc

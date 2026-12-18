@@ -1,0 +1,38 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 23. Sequentially numbered files written by web servers and shells              [XDR]
+//     FBI: sequential numeric file names. Astra/Mandiant: incrementing markers in file
+//     names and paths. Agents number their attempts (p1.txt, p2.txt, test3.aspx).
+//     Groups by device, folder, name stem and extension; flags mostly consecutive runs.
+let Lookback = 14d;
+let Window = 15m;
+let MinDistinctNumbers = 4;
+let Writers = dynamic([
+    "w3wp.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "python.exe", "php-cgi.exe", "java.exe", "node.exe"
+    , "bash", "sh", "dash", "python3", "python", "php", "php-fpm", "java", "node", "perl"
+    ]);
+let IgnoreExtensions = dynamic([".log", ".etl", ".tmp", ".evtx", ".dmp", ".gz", ".bak"]);
+DeviceFileEvents
+| where Timestamp > ago(Lookback)
+| where ActionType == "FileCreated"
+| where InitiatingProcessFileName in~ (Writers) or InitiatingProcessParentFileName =~ "w3wp.exe"
+| extend Parts = extract_all(@"^(.*?)(\d{1,6})(\.[A-Za-z0-9]{1,5})$", FileName)
+| where array_length(Parts) > 0
+| extend Stem = tostring(Parts[0][0]), Num = toint(Parts[0][1]), Ext = tolower(tostring(Parts[0][2]))
+| where Ext !in (IgnoreExtensions)
+| extend Folder = tostring(parse_path(FolderPath).DirectoryPath)
+| summarize
+    Files = count()
+    , Numbers = make_set(Num, 100)
+    , MinNum = min(Num)
+    , MaxNum = max(Num)
+    , Examples = make_set(FileName, 10)
+    , WrittenBy = make_set(InitiatingProcessFileName, 5)
+    , Start = min(Timestamp)
+    , End = max(Timestamp)
+    by DeviceName, Folder, Stem, Ext, WindowStart = bin(Timestamp, Window)
+| extend DistinctNumbers = array_length(Numbers)
+| where DistinctNumbers >= MinDistinctNumbers
+| where MaxNum - MinNum <= DistinctNumbers * 3      // mostly consecutive, not random numbers
+| order by DistinctNumbers desc

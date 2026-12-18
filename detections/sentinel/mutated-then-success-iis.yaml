@@ -1,0 +1,63 @@
+key: mutated-then-success-iis
+name: "[ARTEX] Mutated-then-success web requests on IIS"
+kind: Scheduled
+version: 1.0.0
+severity: High
+description: |-
+  Machine-speed request mutation then a success against an IIS site: the same client hammering one path
+  with many distinct query strings, mostly errors, seconds apart, then a 2xx — the agent found the
+  variant that works (FBI: "higher-speed decisions, rapid modification of failed requests").
+  POST-body-only mutation is not visible in these logs. Alert-only — raises an incident, no isolation.
+requiredDataConnectors:
+  - connectorId: AzureMonitor
+    dataTypes:
+      - W3CIISLog
+queryFrequency: PT1H
+queryPeriod: PT1H
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - InitialAccess
+relevantTechniques:
+  - T1190
+customDetails:
+  Path: csUriStem
+  Requests: Requests
+  Variants: Variants
+  Failures: Failures
+  Successes: Successes
+  Statuses: Statuses
+  Start: Start
+  SampleQueries: SampleQueries
+  UserAgents: UserAgents
+  SecondsPerRequest: SecondsPerRequest
+  FailedThenSucceeded: FailedThenSucceeded
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: Computer
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: cIP
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: false
+query: |-
+  let Window = 5m;
+  W3CIISLog
+  | where Computer startswith "__PREFIX__"
+  | extend Query = iif(csUriQuery == "-", "", csUriQuery), Status = toint(scStatus)
+  | where isnotempty(Query)
+  | summarize Requests = count(), Variants = dcount(Query),
+      Failures = countif(Status >= 400), Successes = countif(Status between (200 .. 299)),
+      Statuses = make_set(Status), Start = min(TimeGenerated), TimeGenerated = max(TimeGenerated),
+      SampleQueries = make_set(substring(Query, 0, 200), 15), UserAgents = make_set(csUserAgent, 5)
+      by cIP, Computer, csUriStem, WindowStart = bin(TimeGenerated, Window)
+  | where Variants >= 10 and Failures >= 8
+  | extend SecondsPerRequest = round(todouble(datetime_diff("second", TimeGenerated, Start)) / Requests, 2)
+  | where SecondsPerRequest <= 3.0
+  | extend FailedThenSucceeded = Successes > 0
+  | order by FailedThenSucceeded desc, Variants desc

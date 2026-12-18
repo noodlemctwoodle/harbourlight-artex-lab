@@ -1,0 +1,42 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 22a. Accounts created seconds apart, numbered or placeholder names        [Sentinel]
+//      FBI: account creation within seconds. Astra/Mandiant: incrementing markers in
+//      account names. Google: ArtexProbe account names. Strobes: placeholder values like
+//      test@example.com. Covers Entra (AuditLogs) and AD/local (SecurityEvent 4720).
+let Lookback = 14d;
+let Window = 5m;
+let PlaceholderRegex = @"(?i)(^test\d*@|@example\.(com|org|net)$|@test\.|artex|^(pentest|poc|tmp|user)\d+)";
+union isfuzzy=true
+    (
+    AuditLogs
+    | where TimeGenerated > ago(Lookback)
+    | where OperationName in ("Add user", "Invite external user")
+    | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
+    | extend ActorIP = tostring(InitiatedBy.user.ipAddress)
+    | extend NewAccount = tostring(TargetResources[0].userPrincipalName)
+    | project TimeGenerated, Source = "Entra", Actor, ActorIP, NewAccount
+    ),
+    (
+    SecurityEvent
+    | where TimeGenerated > ago(Lookback)
+    | where EventID == 4720
+    | project TimeGenerated, Source = strcat("Windows: ", Computer), Actor = SubjectUserName, ActorIP = "", NewAccount = TargetUserName
+    )
+| extend IsPlaceholder = NewAccount matches regex PlaceholderRegex
+| extend NumberedPrefix = extract(@"^([A-Za-z._-]+?)\d+(@|$)", 1, NewAccount)
+| summarize
+    Created = count()
+    , PlaceholderHits = countif(IsPlaceholder)
+    , NumberedAccounts = countif(isnotempty(NumberedPrefix))
+    , DistinctPrefixes = dcountif(NumberedPrefix, isnotempty(NumberedPrefix))
+    , Accounts = make_set(NewAccount, 50)
+    , Start = min(TimeGenerated)
+    , End = max(TimeGenerated)
+    by Source, Actor, ActorIP, WindowStart = bin(TimeGenerated, Window)
+| extend SpanSeconds = datetime_diff("second", End, Start)
+| where (Created >= 3 and SpanSeconds <= 60)
+    or PlaceholderHits > 0
+    or (NumberedAccounts >= 3 and DistinctPrefixes == 1)
+| order by PlaceholderHits desc, Created desc

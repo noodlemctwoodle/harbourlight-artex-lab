@@ -1,0 +1,22 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 1c. Hardening drift Microsoft calls out                                          [XDR]
+//     - Defender exclusions for the ASP.NET temporary compilation folder: remove them.
+//     - Switch.System.IO.UseLegacyPathHandling: Microsoft's mitigation sets it to false.
+//     Registry events only show CHANGES inside the lookback. Existing values need a
+//     configuration check (Intune, GPO report or live response). urlLinePragmas /
+//     LinePragmas in @Page/@Control/@Master directives live in files and aren't visible here.
+let Lookback = 30d;
+DeviceRegistryEvents
+| where Timestamp > ago(Lookback)
+| where ActionType == "RegistryValueSet"
+| where (RegistryKey has @"Windows Defender\Exclusions\Paths" and RegistryValueName has "Temporary ASP.NET Files")
+    or (RegistryKey has @"\.NETFramework\AppContext" and RegistryValueName =~ "Switch.System.IO.UseLegacyPathHandling")
+| extend Finding = case(
+    RegistryValueName has "Temporary ASP.NET Files", "Defender exclusion on Temporary ASP.NET Files: Microsoft says remove it"
+    , RegistryValueData =~ "true", "UseLegacyPathHandling = true: Microsoft's mitigation sets it to false"
+    , strcat("UseLegacyPathHandling set to ", RegistryValueData)
+    )
+| project Timestamp, DeviceName, Finding, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessAccountName
+| order by Timestamp desc

@@ -1,0 +1,53 @@
+key: imds-token-from-server
+displayName: "[ARTEX] Managed-identity / IMDS token request from a server process"
+isEnabled: true
+description: |-
+  A server process reaching the cloud instance-metadata endpoint (169.254.169.254), especially the
+  managed-identity token path. ARTEX steals a managed-identity token through SSRF or a web shell and
+  replays it. Pair with the Sentinel rule "Managed identity sign-in from a new IP" for the replay.
+  Host-generic (any server process, not IIS-only). Alert-only.
+severity: high
+category: CredentialAccess
+mitreTechniques:
+  - T1552.005
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+  processes:
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+  ips:
+    - addressColumn: RemoteIP
+  urls:
+    - addressColumn: RemoteUrl
+customDetails:
+  RemoteIP: RemoteIP
+  RemoteUrl: RemoteUrl
+  ParentProcess: InitiatingProcessFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+  GrandparentProcess: InitiatingProcessParentFileName
+  RemotePort: RemotePort
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceNetworkEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where RemoteIP == "169.254.169.254"
+  | where RemoteUrl has "/metadata/identity/oauth2/token" or RemoteUrl has "/metadata/instance" or isempty(RemoteUrl)
+  | where InitiatingProcessFileName in~ ("w3wp.exe", "php-cgi.exe", "java.exe", "node.exe", "curl.exe",
+        "powershell.exe", "pwsh.exe", "python.exe", "bitsadmin.exe", "cmd.exe", "httpd.exe")
+  // Microsoft's own agents query IMDS as SYSTEM from their install folders (Azure guest agent,
+  // Azure Monitor Agent, MDE IMDS collector, VM extension scripts under C:\Packages\Plugins).
+  // Excluded by SID + exact install path, so a renamed binary elsewhere still alerts.
+  | where not(InitiatingProcessAccountSid == "S-1-5-18" and (
+        InitiatingProcessFolderPath matches regex @"(?i)^c:\\(windowsazure\\guestagent_[^\\]+|packages\\plugins\\microsoft\.[a-z.]+\\[\d.]+|program files\\windows defender advanced threat protection)\\"
+        or InitiatingProcessCommandLine matches regex @"(?i)^""?powershell\.exe""?\s+-NoProfile\s+-NonInteractive\s+""C:\\Packages\\Plugins\\Microsoft\.[A-Za-z.]+\\[\d.]+\\[^""]+\.ps1""\s*$"))
+  | project Timestamp, ReportId, DeviceId, DeviceName, RemoteIP, RemoteUrl,
+            InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessParentFileName, InitiatingProcessAccountSid, InitiatingProcessSHA1, RemotePort

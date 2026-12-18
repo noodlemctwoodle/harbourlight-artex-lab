@@ -1,0 +1,53 @@
+key: artex-nemesiis-markers
+displayName: "[ARTEX] ARTEX / NemesIIS tooling markers"
+isEnabled: true
+description: |-
+  ARTEX / NemesIIS name-and-intent markers on a range host. ARTEX writes "artex-<intent>" into
+  commands (e.g. cmd /c echo artex-7421) and uses script prefixes ARTEX-P5-/-FLEET-/ -AVK-; NemesIIS
+  leaves nemesiis-* output markers; recon output files look like nmx_<hex>.txt / nem_<hex>.txt /
+  artex-probe-<n>. Very low false-positive, high-confidence.
+severity: high
+category: Execution
+mitreTechniques:
+  - T1059
+  - T1588.002
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  Evidence: Evidence
+  FileName: FileName
+  ParentProcess: InitiatingProcessFileName
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let MarkerRegex = @"(?i)(\bartex-(\d{2,6}|p\d+|fleet|avk|probe-\d+)\b|\bartexprobe\w*|nemesiis-(end|rce|cmd-begin|cmd-end)|__nemesiis_done__|nemesiisend9f3a|\bnemesiis[a-z0-9]{5}0[0-3]\b)";
+  let FileNameRegex = @"(?i)^(nmx_[0-9a-f]{8}\.txt|nem_[0-9a-f]{8}\.txt|s\.b64|svchost\.exe_\d\.b64|artex-probe-\d+(\.[a-z0-9]{1,5})?)$";
+  let RangePrefix = "__PREFIX__";
+  union
+      (
+      DeviceProcessEvents
+      | where Timestamp > ago(1h)
+      | where DeviceName startswith RangePrefix
+      | where ProcessCommandLine has_any ("artex", "nemesiis")
+      | where ProcessCommandLine matches regex MarkerRegex
+      | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, Evidence = ProcessCommandLine, FileName, InitiatingProcessFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1
+      ),
+      (
+      DeviceFileEvents
+      | where Timestamp > ago(1h)
+      | where DeviceName startswith RangePrefix
+      | where FileName matches regex FileNameRegex
+      | project Timestamp, ReportId, DeviceId, DeviceName, AccountName = InitiatingProcessAccountName, Evidence = FolderPath, FileName, InitiatingProcessFileName, InitiatingProcessAccountSid, SHA1, InitiatingProcessSHA1
+      )

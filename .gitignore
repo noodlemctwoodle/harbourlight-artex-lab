@@ -1,0 +1,41 @@
+# Secrets / credentials — never commit real values
+.secrets/
+*.azsecrets
+*.secret
+*.pem
+*.key
+.env
+.env.*
+secrets.*
+*secrets.json
+*.local.bicepparam
+# Live lab config ("state") — holds real tenant values, never committed.
+# Copy bicep/environments/lab.example.bicepparam to bicep/environments/lab.bicepparam and fill it in.
+bicep/environments/*.bicepparam
+!bicep/environments/*.example.bicepparam
+bicep/main.bicepparam
+local.*.json
+
+# MDI sensor package / access keys
+mdi/*.zip
+mdi/*.msi
+AccessKey*.txt
+
+# Exported ARM seeds (kept out of the repo; seed-only)
+export/
+seed/
+# ...but the www node's database seed script is source, not an export
+!bicep/web-content/lnx01-www/seed/
+*.export.json
+
+# Bicep build artifacts
+*.json.bicep
+main.json
+**/*.compiled.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

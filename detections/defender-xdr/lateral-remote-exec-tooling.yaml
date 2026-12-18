@@ -1,0 +1,54 @@
+key: lateral-remote-exec-tooling
+displayName: "[ARTEX] Remote-execution tooling for lateral movement"
+isEnabled: true
+description: |-
+  Hands-on lateral movement tooling: PsExec / PAExec / PSEXESVC, Impacket wmiexec/smbexec/atexec/
+  dcomexec, wmic /node, WinRM (wsmprovhost / winrs), or a service/WMI host spawning a shell. Catches
+  ARTEX pivoting between hosts regardless of entry vector (not w3wp-only). Host-generic. Alert-only.
+severity: high
+category: LateralMovement
+mitreTechniques:
+  - T1021.002
+  - T1021.006
+  - T1047
+  - T1569.002
+  - T1570
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | extend cmd = tolower(ProcessCommandLine), p = tolower(InitiatingProcessFileName)
+  | where FileName in~ ("psexec.exe", "psexec64.exe", "paexec.exe", "psexesvc.exe", "wmiexec.exe",
+            "smbexec.exe", "atexec.exe", "dcomexec.exe", "winrs.exe")
+      or cmd has_any ("psexec ", "\\psexec", "wmiexec.py", "smbexec.py", "atexec.py", "dcomexec.py")
+      or (FileName =~ "wmic.exe" and cmd has "/node:")
+      or (p =~ "services.exe" and FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe"))
+      or (p =~ "wsmprovhost.exe" and FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe"))
+      or (p =~ "wmiprvse.exe" and FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe"))
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine,
+            InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

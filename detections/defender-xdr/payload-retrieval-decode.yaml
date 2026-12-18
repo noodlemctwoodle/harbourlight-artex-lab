@@ -1,0 +1,54 @@
+key: payload-retrieval-decode
+displayName: "[ARTEX] Payload retrieval / decoding from the IIS worker tree"
+isEnabled: true
+description: |-
+  certutil -decode/-urlcache, curl/bitsadmin/wget, PowerShell download cradles or hidden encoded
+  commands, and decimal-encoded IP URLs, from the w3wp process tree on a range host. Ingress tool
+  transfer and deobfuscation after a web foothold. Lab-scoped to the range hosts. Alert-only.
+severity: high
+category: CommandAndControl
+mitreTechniques:
+  - T1105
+  - T1140
+  - T1059.001
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  FileName: FileName
+  Url: Url
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+  Account: AccountName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where (InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe")
+      or ProcessCommandLine matches regex @"(?i)https?://\d{8,10}(:\d+)?/"
+  | where (FileName =~ "certutil.exe" and ProcessCommandLine has_any ("decode", "decodehex", "urlcache"))
+      or FileName in~ ("curl.exe", "bitsadmin.exe", "wget.exe")
+      or (FileName in~ ("powershell.exe", "pwsh.exe")
+          and (ProcessCommandLine has_any ("DownloadFile", "DownloadString", "WebClient", "Invoke-WebRequest", "Invoke-RestMethod", "EncodedCommand", "FromBase64String")
+              or ProcessCommandLine matches regex @"(?i)\s-(e|en|enc|w\s+hidden)\s"))
+      or ProcessCommandLine matches regex @"(?i)https?://\d{8,10}(:\d+)?/"
+  | extend Url = extract(@"(?i)(https?://[^\s""']+)", 1, ProcessCommandLine)
+  | project Timestamp, ReportId, DeviceId, DeviceName, FileName, Url, ProcessCommandLine,
+      InitiatingProcessFileName, InitiatingProcessParentFileName, AccountName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

@@ -1,0 +1,56 @@
+key: web-worker-shell-lolbin-compiler
+displayName: "[ARTEX] Web-server worker spawned a shell, LOLBin or compiler"
+isEnabled: true
+description: |-
+  Any web-server worker (w3wp / php-cgi / httpd / tomcat / java / node) spawning a command shell,
+  discovery LOLBin, download tool, or — most telling — the .NET compilers (csc / vbc / cvtres). A
+  web worker invoking csc.exe/vbc.exe is the canonical NemesIIS / ARTEX compile-then-spawn RCE
+  pattern. Host- and vector-generic (not w3wp-only). Alert-only.
+severity: high
+category: Execution
+mitreTechniques:
+  - T1190
+  - T1059.003
+  - T1505.003
+  - T1027.004
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+  IsCompiler: IsCompiler
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let WebWorkers = dynamic(["w3wp.exe", "php-cgi.exe", "httpd.exe", "tomcat.exe", "java.exe", "nginx.exe", "node.exe"]);
+  let SuspChildren = dynamic([
+      "cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "net.exe", "net1.exe", "nltest.exe",
+      "nslookup.exe", "systeminfo.exe", "arp.exe", "route.exe", "wmic.exe", "tasklist.exe", "quser.exe",
+      "query.exe", "curl.exe", "bitsadmin.exe", "certutil.exe", "csc.exe", "vbc.exe", "cvtres.exe",
+      "reg.exe", "schtasks.exe", "sc.exe", "at.exe", "hostname.exe", "ipconfig.exe"]);
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where InitiatingProcessFileName in~ (WebWorkers) or InitiatingProcessParentFileName in~ (WebWorkers)
+  | where FileName in~ (SuspChildren)
+  | extend IsCompiler = FileName in~ ("csc.exe", "vbc.exe", "cvtres.exe")
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine,
+            InitiatingProcessFileName, InitiatingProcessParentFileName, IsCompiler, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

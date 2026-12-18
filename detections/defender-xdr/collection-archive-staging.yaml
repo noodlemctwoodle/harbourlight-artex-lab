@@ -1,0 +1,50 @@
+key: collection-archive-staging
+displayName: "[ARTEX] Data staged into an archive by a shell or remote process"
+isEnabled: true
+description: |-
+  An archive utility (7-Zip / WinRAR / tar / makecab / PowerShell Compress-Archive) bundling data,
+  launched by a shell, web worker or remote-exec host — the staging step before exfiltration.
+  Gated to interactive / remote / web parents to cut backup-job noise. Pair with the exfiltration
+  rule. Host-generic. Alert-only.
+severity: medium
+category: Collection
+mitreTechniques:
+  - T1560.001
+  - T1074.001
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | extend cmd = tolower(ProcessCommandLine), tool = tolower(FileName)
+  | where tool in~ ("7z.exe", "7za.exe", "7zr.exe", "rar.exe", "winrar.exe", "tar.exe", "makecab.exe")
+      or (tool in~ ("powershell.exe", "pwsh.exe") and cmd has "compress-archive")
+  | where cmd has_any (".zip", ".rar", ".7z", ".tar", ".cab", ".gz") or cmd has "compress-archive"
+  | where InitiatingProcessFileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "w3wp.exe",
+        "wsmprovhost.exe", "wmiprvse.exe", "psexesvc.exe")
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine,
+            InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

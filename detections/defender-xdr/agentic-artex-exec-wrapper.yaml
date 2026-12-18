@@ -1,0 +1,54 @@
+key: agentic-artex-exec-wrapper
+displayName: "[ARTEX] ARTEX agent shell / recording-proxy markers on a host"
+isEnabled: true
+description: |-
+  A process carried a marker only the ARTEX binary creates: its "bash" shim in a temporary
+  /artex-exec- folder, the MCP launcher argument __artex-exec-drop, the exec wrapper
+  artex-exec-wrap, or the recording-proxy credential artex-pace:artex-pace / artex-capture: that
+  ARTEX puts in every agent shell. Very low false-positive. Alert-only (no isolation).
+  Source: ThreatDefence agentic-attack-detections (MIT) — https://github.com/ThreatDefence/agentic-attack-detections
+source: "ThreatDefence agentic-attack-detections (MIT) — https://github.com/ThreatDefence/agentic-attack-detections"
+severity: high
+category: Execution
+mitreTechniques:
+  - T1059
+  - T1046
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+  files:
+    - nameColumn: FileName
+      directoryColumn: FolderPath
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  FolderPath: FolderPath
+  CommandLine: ProcessCommandLine
+  ParentPath: InitiatingProcessFolderPath
+  ParentCommandLine: InitiatingProcessCommandLine
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where FolderPath contains "/artex-exec-" or InitiatingProcessFolderPath contains "/artex-exec-"
+      or ProcessCommandLine contains "__artex-exec-drop" or ProcessCommandLine contains "artex-pace:artex-pace"
+      or InitiatingProcessCommandLine contains "__artex-exec-drop" or InitiatingProcessCommandLine contains "artex-pace:artex-pace"
+      or ProcessCommandLine contains "artex-exec-wrap" or InitiatingProcessCommandLine contains "artex-exec-wrap"
+      or ProcessCommandLine contains "artex-capture:" or InitiatingProcessCommandLine contains "artex-capture:"
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFolderPath, InitiatingProcessCommandLine, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

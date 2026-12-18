@@ -1,0 +1,43 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 4c. App_Web_*.dll loaded by w3wp, then a child process within 10 seconds         [XDR]
+//     Microsoft's variant of 4a: the compiled page assembly (e.g. App_Web_default.aspx.*.dll)
+//     loads into w3wp, then the injected code runs a command. Catches cases where the
+//     compiler event is missed. Legitimate first-request compilation also loads App_Web_*.
+let Lookback = 7d;
+let Loads = DeviceImageLoadEvents
+    | where Timestamp > ago(Lookback)
+    | where InitiatingProcessFileName =~ "w3wp.exe"
+    | where FileName startswith "App_Web_"
+    | project
+        DeviceId
+        , DeviceName
+        , LoadTime = Timestamp
+        , W3wpPid = InitiatingProcessId
+        , AppPoolCmd = InitiatingProcessCommandLine
+        , Assembly = FileName
+        , AssemblyPath = FolderPath;
+let Children = DeviceProcessEvents
+    | where Timestamp > ago(Lookback)
+    | where InitiatingProcessFileName =~ "w3wp.exe"
+    | where FileName !in~ ("vbc.exe", "csc.exe", "cvtres.exe", "conhost.exe", "WerFault.exe")
+    | project
+        DeviceId
+        , ChildTime = Timestamp
+        , W3wpPid = InitiatingProcessId
+        , ChildProcess = FileName
+        , ChildCmd = ProcessCommandLine;
+Loads
+| join kind=inner Children on DeviceId, W3wpPid
+| where ChildTime between (LoadTime .. (LoadTime + 10s))
+| extend AppPool = extract(@"-ap\s+""([^""]+)""", 1, AppPoolCmd)
+| project
+    LoadTime
+    , DeviceName
+    , AppPool
+    , Assembly
+    , ChildProcess
+    , ChildCmd
+    , SecondsAfterLoad = datetime_diff("second", ChildTime, LoadTime)
+| order by LoadTime asc

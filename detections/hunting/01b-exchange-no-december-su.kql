@@ -1,0 +1,19 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 1b. Exchange servers that cannot get the December SU                        [XDR-only]
+//     Exchange 2016 (15.1.x) and 2019 (15.2.x below the SE builds) are out of support and
+//     get no December SU. Exchange SE RTM starts at build 15.2.2562. The .NET and IIS
+//     fixes still apply to every Exchange server, management-only servers included.
+DeviceTvmSoftwareInventory
+| where SoftwareVendor =~ "microsoft"
+| where SoftwareName has "exchange_server"
+| extend Build = parse_version(SoftwareVersion)
+| extend Status = case(
+    SoftwareVersion startswith "15.1.", "Exchange 2016: out of support, no December SU"
+    , SoftwareVersion startswith "15.2." and Build < parse_version("15.2.2562.0"), "Exchange 2019: out of support, no December SU"
+    , SoftwareVersion startswith "15.2.", "Exchange SE: install the December SU and both Windows/.NET updates"
+    , "Check manually"
+    )
+| project DeviceName, SoftwareName, SoftwareVersion, Status
+| order by Status asc, DeviceName asc

@@ -1,0 +1,24 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 15a. Machine-pace activity: bursts of distinct commands from the w3wp tree       [XDR]
+//      Agentic frameworks issue commands far faster than a human at a web shell.
+//      Bitdefender recommends behaviour over ARTEX markers; this is one way to do that.
+let Lookback = 14d;
+let BurstWindow = 2m;
+let MinDistinctCommands = 6;
+DeviceProcessEvents
+| where Timestamp > ago(Lookback)
+| where InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe"
+| where FileName !in~ ("conhost.exe", "vbc.exe", "csc.exe", "cvtres.exe", "WerFault.exe")
+| summarize
+    Executions = count()
+    , DistinctCommands = dcount(ProcessCommandLine)
+    , Binaries = make_set(FileName)
+    , Commands = make_set(ProcessCommandLine, 30)
+    , Start = min(Timestamp)
+    , End = max(Timestamp)
+    by DeviceName, Window = bin(Timestamp, BurstWindow)
+| where DistinctCommands >= MinDistinctCommands
+| extend SpanSeconds = datetime_diff("second", End, Start)
+| order by DistinctCommands desc

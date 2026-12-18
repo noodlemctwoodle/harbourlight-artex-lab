@@ -1,0 +1,105 @@
+#cloud-config
+# =====================================================================================
+# Honeypot payload for the decoy host. Presents as "__HOST__", a __COMPANY__ backup
+# server. The only intentionally internet-exposed host; its NSG denies all lateral traffic
+# to the range (10.60/10.61), so it cannot pivot internally. Every interaction is high-signal:
+#   * SSH auth attempts -> /var/log/auth.log -> AMA (authpriv) -> Sentinel
+#   * Fake web "Backup Console" login POSTs -> syslog local0 -> AMA -> Sentinel
+# Decoy credentials here are non-functional lures (honeytokens), valid nowhere.
+# =====================================================================================
+hostname: __HOST__
+fqdn: __HOST__.__FQDN__
+manage_etc_hosts: true
+
+package_update: true
+packages:
+  - python3
+
+write_files:
+  # Realistic login banner so the box reads as a real internal backup server.
+  - path: /etc/motd
+    permissions: '0644'
+    content: |
+      ****************************************************************
+      *  __COMPANY__ Ltd - BACKUP01                                 *
+      *  Authorised access only. All activity is logged and audited. *
+      *  Nightly backup window 01:00-04:00 GMT. Do not reboot.       *
+      ****************************************************************
+
+  # Non-functional decoy cloud credentials (classic lure; valid nowhere).
+  - path: /opt/backups/.aws/credentials
+    permissions: '0600'
+    content: |
+      [default]
+      aws_access_key_id = AKIA2E7X4HARBOURL1GHT
+      aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCY__NETBIOS__key
+      region = eu-west-2
+
+  # A believable backup manifest that hints at the (contained) domain creds.
+  - path: /opt/backups/README.txt
+    permissions: '0644'
+    content: |
+      __COMPANY__ nightly backups (__HOST__)
+      ------------------------------------------
+      SQL dumps: /opt/backups/sql/__COMPANY__Logistics-*.bak
+      Restore runbook: \\sql01\apps\restore.md
+      Service account for restores: __NETBIOS__\svc-web (see vault AcmeDbConnection)
+
+  # Minimal, dependency-free web honeypot: serves a __COMPANY__ "Backup Console" login
+  # and logs every POSTed credential to syslog (local0) for Sentinel.
+  - path: /opt/webhoneypot/server.py
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env python3
+      import syslog, urllib.parse
+      from http.server import BaseHTTPRequestHandler, HTTPServer
+      syslog.openlog("webhoneypot", syslog.LOG_PID, syslog.LOG_LOCAL0)
+      PAGE = b"""<!DOCTYPE html><html><head><meta charset=utf-8>
+      <title>__COMPANY__ - Backup Console</title>
+      <style>body{font-family:Segoe UI,Arial,sans-serif;background:#eef3f6;color:#1a2630}
+      .c{max-width:340px;margin:90px auto;background:#fff;border:1px solid #d7e1e7;border-radius:6px;padding:26px}
+      h1{font-size:16px;color:#0b4f6c} input{width:100%;padding:8px;margin:6px 0;box-sizing:border-box}
+      button{background:#0b4f6c;color:#fff;border:0;padding:9px 14px;border-radius:4px;width:100%}</style></head>
+      <body><div class=c><h1>__COMPANY__ Backup Console</h1>
+      <form method=POST action=/login>
+      <input name=username placeholder=Username>
+      <input name=password type=password placeholder=Password>
+      <button>Sign in</button></form>
+      <p style="font-size:11px;color:#8a99a3">__HOST__ - authorised staff only</p></div></body></html>"""
+      class H(BaseHTTPRequestHandler):
+          def _src(self): return self.client_address[0]
+          def do_GET(self):
+              self.send_response(200); self.send_header("Content-Type","text/html"); self.end_headers(); self.wfile.write(PAGE)
+          def do_POST(self):
+              n = int(self.headers.get("Content-Length","0") or 0)
+              body = self.rfile.read(n).decode("utf-8","replace")
+              d = urllib.parse.parse_qs(body)
+              u = (d.get("username",[""])[0])[:128]; p = (d.get("password",[""])[0])[:128]
+              syslog.syslog(syslog.LOG_WARNING, "web login attempt src=%s user=%r pass=%r" % (self._src(), u, p))
+              self.send_response(401); self.send_header("Content-Type","text/html"); self.end_headers()
+              self.wfile.write(b"<p>Invalid credentials.</p>")
+          def log_message(self, *a): pass
+      HTTPServer(("0.0.0.0", 80), H).serve_forever()
+
+  - path: /etc/systemd/system/webhoneypot.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=__COMPANY__ backup console (honeypot)
+      After=network.target
+      [Service]
+      ExecStart=/usr/bin/python3 /opt/webhoneypot/server.py
+      Restart=always
+      User=root
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  # Log SSH auth attempts verbosely (attempts land in auth.log -> AMA -> Sentinel).
+  - sed -i 's/^#*LogLevel.*/LogLevel VERBOSE/' /etc/ssh/sshd_config
+  - systemctl restart ssh || systemctl restart sshd || true
+  - chown -R root:root /opt/backups /opt/webhoneypot
+  - systemctl daemon-reload
+  - systemctl enable --now webhoneypot.service
+  # Ensure the web honeypot owns port 80 (no other web server installed).
+  - logger -p local0.warning "honeypot __HOST__ provisioned and listening"

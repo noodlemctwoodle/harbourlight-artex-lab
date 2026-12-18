@@ -1,0 +1,70 @@
+key: agentic-ai-agent-attack-tools
+displayName: "[ARTEX] Attack tool started under an AI-agent CLI"
+isEnabled: true
+description: |-
+  A scanner, Kerberos/SMB attack tool or exploit kit (nmap, nuclei, sqlmap, netexec, kerbrute,
+  responder, msfconsole, impacket, ...) started with an AI-agent CLI as its parent: Claude Code
+  (its shell-snapshots / shell-launcher), Codex, Qwen Code, Kimi CLI, opencode or Hermes. The
+  parent, not the tool, is the agentic signal. Lab-scoped, alert-only (no isolation).
+  Source: ThreatDefence agentic-attack-detections (MIT) — https://github.com/ThreatDefence/agentic-attack-detections
+source: "ThreatDefence agentic-attack-detections (MIT) — https://github.com/ThreatDefence/agentic-attack-detections"
+severity: medium
+category: Execution
+mitreTechniques:
+  - T1059
+  - T1046
+  - T1110
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  Tool: Tool
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+  AutoApprove: AutoApprove
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let AttackTools = dynamic(["nmap", "naabu", "masscan", "nuclei", "katana", "dalfox", "ffuf", "gobuster",
+      "feroxbuster", "dirsearch", "nikto", "sqlmap", "wpscan", "hydra", "medusa", "kerbrute", "netexec",
+      "nxc", "crackmapexec", "bloodyad", "coercer", "enum4linux-ng", "chisel", "pwncat", "pwncat-cs",
+      "evil-winrm", "responder", "cloudfox", "msfconsole", "searchsploit", "hashcat",
+      // AD / cloud / cred tooling an agent chains after a foothold
+      "certipy", "certify", "rubeus", "seatbelt", "sharphound", "bloodhound-python", "mimikatz",
+      "ldapdomaindump", "adidnsdump", "roadrecon", "azurehound", "graphrunner", "trevorspray", "go365"]);
+  let AgentBinaries = dynamic(["claude", "codex", "qwen", "kimi", "opencode", "hermes"]);
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | extend Tool = replace_string(tolower(FileName), ".exe", "")
+  | where Tool in (AttackTools) or ProcessCommandLine has_any (
+        "impacket-", "ysoserial", "jwt_tool", "secretsdump", "getuserspns", "gettgt",
+        "smbexec.py", "wmiexec.py", "atexec.py", "sharphound", "azurehound", "graphrunner")
+  | where InitiatingProcessCommandLine has_any ("shell-snapshots", "CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT")
+      or replace_string(tolower(InitiatingProcessFileName), ".exe", "") in (AgentBinaries)
+      or replace_string(tolower(InitiatingProcessParentFileName), ".exe", "") in (AgentBinaries)
+  // Auto-approve / "yolo" flags on the agent CLI mean it runs tools without a human gate — escalate.
+  | extend AutoApprove = InitiatingProcessCommandLine has_any (
+        "--dangerously-skip-permissions", "--yolo", "--auto-approve", "--approval-mode yolo",
+        "--dangerously-bypass-approvals-and-sandbox")
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, Tool, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessCommandLine, AutoApprove, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

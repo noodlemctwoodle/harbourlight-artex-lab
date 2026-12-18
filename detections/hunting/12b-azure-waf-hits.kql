@@ -1,0 +1,45 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 12b. Azure WAF hits on Microsoft's mitigation rules                       [Sentinel]
+//      Custom rules from Microsoft's Azure WAF posts: CVE2026142748 (App Gateway / AGC),
+//      CVE2028142748 (the Front Door Std/Premium rule name as published, typo included),
+//      CVE2026142748AFDCLASSIC, CVE2026105519. Managed rules 930100 and 930110 (path
+//      traversal) are the other half of Microsoft's CVE-2026-105519 guidance; they're
+//      generic, so they only count when the same client also hit a CVE rule.
+let Lookback = 14d;
+let CveRuleRegex = @"(?i)(CVE202[68]142748|CVE2026105519)";
+let ManagedRuleRegex = @"\b930(100|110)\b";
+let WafHits = union isfuzzy=true
+    (
+    AzureDiagnostics
+    | where TimeGenerated > ago(Lookback)
+    | where Category in ("ApplicationGatewayFirewallLog", "FrontDoorWebApplicationFirewallLog")
+    | extend Rule = coalesce(column_ifexists("ruleId_s", ""), column_ifexists("ruleName_s", ""))
+    | project TimeGenerated, Source = Category, Rule
+        , ClientIP = coalesce(column_ifexists("clientIp_s", ""), column_ifexists("clientIP_s", ""))
+        , Host = coalesce(column_ifexists("hostname_s", ""), column_ifexists("host_s", ""))
+        , Uri = column_ifexists("requestUri_s", ""), Action = column_ifexists("action_s", "")
+    ),
+    (
+    AGWFirewallLogs
+    | where TimeGenerated > ago(Lookback)
+    | project TimeGenerated, Source = "AGWFirewallLogs", Rule = RuleId, ClientIP = ClientIp, Host = Hostname, Uri = RequestUri, Action
+    );
+let CveClients = WafHits
+    | where Rule matches regex CveRuleRegex
+    | distinct ClientIP;
+WafHits
+| where Rule matches regex CveRuleRegex
+    or (Rule matches regex ManagedRuleRegex and ClientIP in (CveClients))
+| extend Cve = iif(Rule has "105519" or Rule matches regex ManagedRuleRegex, "CVE-2026-105519", "CVE-2026-142748")
+| summarize
+    FirstSeen = min(TimeGenerated)
+    , LastSeen = max(TimeGenerated)
+    , Hits = count()
+    , Rules = make_set(Rule)
+    , Actions = make_set(Action)
+    , Hosts = make_set(Host, 10)
+    , SampleUris = make_set(substring(Uri, 0, 300), 10)
+    by Cve, ClientIP, Source
+| order by Hits desc

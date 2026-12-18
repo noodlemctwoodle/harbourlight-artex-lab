@@ -1,0 +1,20 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 4b. Odd modules loaded into w3wp                                                 [XDR]
+//     m15.dll (Binary Defense) and DLLs loaded from temp/ProgramData/user paths.
+//     Huntress's machine-key stealer runs purely in memory, so this will NOT catch that one.
+let Lookback = 14d;
+DeviceImageLoadEvents
+| where Timestamp > ago(Lookback)
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName =~ "m15.dll"
+    or FolderPath has_any (@"\Windows\Temp\", @"\ProgramData\", @"\Users\", @"\AppData\", @"\PerfLogs\")
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Loads = count()
+    , Paths = make_set(FolderPath, 20)
+    , Hashes = make_set(SHA256, 20)
+    by DeviceName, FileName
+| order by FirstSeen asc

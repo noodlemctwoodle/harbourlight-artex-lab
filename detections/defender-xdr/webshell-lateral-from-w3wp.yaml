@@ -1,0 +1,58 @@
+key: webshell-lateral-from-w3wp
+displayName: "[ARTEX] Remote lateral movement from the IIS worker (web-shell operated)"
+isEnabled: true
+description: |-
+  The dominant observed ARTEX pattern: a process in the IIS worker (w3wp.exe) tree performing
+  remote authentication / lateral movement — SMB admin-share mounts with explicit credentials
+  (net use \\host\c$|admin$|sysvol /u:dom\user), remote WMI (wmic /node:), net view of a remote
+  host, remote-exec tooling (psexec / wmiexec / smbexec / atexec), or in-shell SMB/SQL/LDAP from
+  the worker. This is remote web-shell operation, so the agent/family-marker rules are blind to
+  it (parent is w3wp.exe, plain OS command lines). Validated against the range run (34 hits).
+  Scoped to range hosts in the lab, or tenant-wide (real-world) with the deployer's -AllHosts switch. Alert-only — raises an incident, no isolation.
+severity: high
+category: LateralMovement
+mitreTechniques:
+  - T1021.002   # Remote Services: SMB / Windows Admin Shares
+  - T1047       # Windows Management Instrumentation
+  - T1078.002   # Valid Accounts: Domain Accounts (e.g. a service account credential harvested from the web root)
+  - T1135       # Network Share Discovery (net view \\host)
+  - T1570       # Lateral Tool Transfer
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  // Operated remotely through the web shell: the IIS worker is in the parent chain.
+  | where InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe"
+  | extend cmd = tolower(ProcessCommandLine)
+  | where (FileName in~ ("net.exe", "net1.exe") and cmd contains " use " and (cmd contains "/u:" or cmd contains "/user:" or cmd contains "c$" or cmd contains "admin$" or cmd contains "sysvol" or cmd contains "ipc$"))
+      or (FileName in~ ("net.exe", "net1.exe") and cmd contains " view ")
+      or (FileName =~ "wmic.exe" and cmd contains "/node:")
+      or FileName in~ ("psexec.exe", "psexec64.exe", "paexec.exe", "wmiexec.exe")
+      or cmd has_any ("wmiexec.py", "smbexec.py", "atexec.py")
+      or (FileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe") and (cmd contains "net use" or cmd contains "sqlconnection" or cmd contains "directoryentry" or cmd contains "ldap://" or (cmd contains "dir " and (cmd contains "c$" or cmd contains "sysvol" or cmd contains "admin$"))))
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

@@ -1,0 +1,28 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 9. Payload retrieval and decoding from the IIS worker tree                       [XDR]
+//    certutil -decode/-urlcache, curl, PowerShell download cradles, hidden encoded
+//    PowerShell, plus decimal-encoded IP URLs (Field Effect saw http://3024601841:5999/).
+let Lookback = 14d;
+DeviceProcessEvents
+| where Timestamp > ago(Lookback)
+| where (InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe")
+    or ProcessCommandLine matches regex @"(?i)https?://\d{8,10}(:\d+)?/"
+| where (FileName =~ "certutil.exe" and ProcessCommandLine has_any ("decode", "decodehex", "urlcache"))
+    or FileName in~ ("curl.exe", "bitsadmin.exe", "wget.exe")
+    or (FileName in~ ("powershell.exe", "pwsh.exe")
+        and (ProcessCommandLine has_any ("DownloadFile", "DownloadString", "WebClient", "Invoke-WebRequest", "Invoke-RestMethod", "EncodedCommand", "FromBase64String")
+            or ProcessCommandLine matches regex @"(?i)\s-(e|en|enc|w\s+hidden)\s"))
+    or ProcessCommandLine matches regex @"(?i)https?://\d{8,10}(:\d+)?/"
+| extend Url = extract(@"(?i)(https?://[^\s""']+)", 1, ProcessCommandLine)
+| project
+    Timestamp
+    , DeviceName
+    , FileName
+    , Url
+    , ProcessCommandLine
+    , InitiatingProcessFileName
+    , InitiatingProcessParentFileName
+    , AccountName
+| order by Timestamp asc

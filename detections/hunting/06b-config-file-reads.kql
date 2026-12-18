@@ -1,0 +1,24 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 6b. Reads of web.config and machine.config                                 [Sentinel]
+//     From Microsoft's machine-key guidance (Feb 2025). Needs "Audit object access"
+//     plus a Read SACL on each config file, which is noisy: w3wp and WAS read config all
+//     the time, so they're excluded. What's left (cmd, PowerShell, findstr, type, backup
+//     tools, unknown binaries) is what to look at.
+let Lookback = 7d;
+let ExpectedReaders = dynamic(["w3wp.exe", "svchost.exe", "inetinfo.exe", "WmiPrvSE.exe", "MsMpEng.exe", "TiWorker.exe", "msdeploy.exe"]);
+SecurityEvent
+| where TimeGenerated > ago(Lookback)
+| where EventID == 4663
+| where ObjectName has_any ("web.config", "machine.config")
+| extend Process = tostring(split(ProcessName, @"\")[-1])
+| where Process !in~ (ExpectedReaders)
+| summarize
+    FirstSeen = min(TimeGenerated)
+    , LastSeen = max(TimeGenerated)
+    , Reads = count()
+    , Files = make_set(ObjectName, 20)
+    , AccessMasks = make_set(AccessMask)
+    by Computer, SubjectUserName, ProcessName
+| order by FirstSeen asc

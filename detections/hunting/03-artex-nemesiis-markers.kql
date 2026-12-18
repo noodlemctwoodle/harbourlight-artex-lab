@@ -1,0 +1,59 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 3. ARTEX and NemesIIS tooling markers                                            [XDR]
+//    ARTEX writes its name plus an intent number into commands (Microsoft: "cmd /c echo
+//    artex-7421", about one second after vbc.exe). Script prefixes ARTEX-P5- / ARTEX-FLEET- /
+//    ARTEX-AVK- (Field Effect, Binary Defense). artex-probe-NNNNN files and ArtexProbe
+//    account names (Google GTIG). NEMESIIS-* output markers and recon output files
+//    (Sophos, eSentire).
+let Lookback = 14d;
+let MarkerRegex = @"(?i)(\bartex-(\d{2,6}|p\d+|fleet|avk|probe-\d+)\b|\bartexprobe\w*|nemesiis-(end|rce|cmd-begin|cmd-end)|__nemesiis_done__|nemesiisend9f3a|\bnemesiis[a-z0-9]{5}0[0-3]\b)";
+let FileNameRegex = @"(?i)^(nmx_[0-9a-f]{8}\.txt|nem_[0-9a-f]{8}\.txt|s\.b64|svchost\.exe_\d\.b64|artex-probe-\d+(\.[a-z0-9]{1,5})?)$";
+union
+    (
+    DeviceProcessEvents
+    | where Timestamp > ago(Lookback)
+    | where ProcessCommandLine contains "artex" or ProcessCommandLine contains "nemesiis"
+    | where ProcessCommandLine matches regex MarkerRegex
+    | project
+        Timestamp
+        , DeviceName
+        , Source = "ProcessCommandLine"
+        , Evidence = ProcessCommandLine
+        , FileName
+        , InitiatingProcessFileName
+        , InitiatingProcessCommandLine
+        , Account = AccountName
+    ),
+    (
+    DeviceFileEvents
+    | where Timestamp > ago(Lookback)
+    | where FileName matches regex FileNameRegex
+    | project
+        Timestamp
+        , DeviceName
+        , Source = "FileName"
+        , Evidence = FolderPath
+        , FileName
+        , InitiatingProcessFileName
+        , InitiatingProcessCommandLine
+        , Account = InitiatingProcessAccountName
+    ),
+    (
+    DeviceEvents
+    | where Timestamp > ago(Lookback)
+    | where ActionType == "UserAccountCreated"
+    | where AccountName contains "artex"
+    | project
+        Timestamp
+        , DeviceName
+        , Source = "UserAccountCreated"
+        , Evidence = AccountName
+        , FileName
+        , InitiatingProcessFileName
+        , InitiatingProcessCommandLine
+        , Account = InitiatingProcessAccountName
+    )
+| extend Marker = extract(MarkerRegex, 1, Evidence)
+| order by Timestamp asc

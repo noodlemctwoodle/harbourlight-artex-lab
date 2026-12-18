@@ -1,0 +1,35 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 22b. Self-service sign-up bursts against your own web apps                [Sentinel]
+//      Same pattern from the outside: one client hitting a registration endpoint
+//      repeatedly within minutes. Adjust SignupPathRegex to your apps' routes.
+let Lookback = 7d;
+let Window = 5m;
+let MinSignups = 5;
+let SignupPathRegex = @"(?i)/(register|signup|sign-up|createaccount|create-account|join|account/new|users)(\.(aspx|php|html?|jsp))?/?$";
+let WebLogs = (lookback: timespan) {
+    union isfuzzy=true
+        (W3CIISLog | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host = Computer, ClientIP = cIP, Method = csMethod, Path = csUriStem
+                , Query = iif(csUriQuery == "-", "", csUriQuery), Status = toint(scStatus), UserAgent = replace_string(csUserAgent, "+", " ")),
+        (AppServiceHTTPLogs | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host = CsHost, ClientIP = CIp, Method = CsMethod, Path = CsUriStem
+                , Query = CsUriQuery, Status = toint(ScStatus), UserAgent),
+        (AGWAccessLogs | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host, ClientIP = ClientIp, Method = HttpMethod, Path = tostring(split(RequestUri, "?")[0])
+                , Query = extract(@"\?(.*)$", 1, RequestUri), Status = toint(HttpStatus), UserAgent)
+};
+WebLogs(Lookback)
+| where Method == "POST"
+| where Path matches regex SignupPathRegex
+| summarize
+    Attempts = count()
+    , Accepted = countif(Status between (200 .. 399))
+    , Start = min(TimeGenerated)
+    , End = max(TimeGenerated)
+    , UserAgents = make_set(UserAgent, 5)
+    by ClientIP, Host, Path, WindowStart = bin(TimeGenerated, Window)
+| where Attempts >= MinSignups
+| extend SpanSeconds = datetime_diff("second", End, Start)
+| order by Accepted desc, Attempts desc

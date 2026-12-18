@@ -1,0 +1,52 @@
+key: nemesiis-compile-spawn
+displayName: "[ARTEX] NemesIIS compile-then-spawn (CVE-2026-142748)"
+isEnabled: true
+description: |-
+  NemesIIS (CVE-2026-142748) footprint on a range web host: the IIS worker compiles injected VB.NET/C#
+  (w3wp.exe -> vbc.exe / csc.exe) and within 10 seconds spawns an unexpected child process. Legitimate
+  first-request page compilation also launches the compiler; the child process is what separates
+  exploitation from normal compilation.
+severity: high
+category: InitialAccess
+mitreTechniques:
+  - T1190
+  - T1059
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ChildCmd
+customDetails:
+  Account: AccountName
+  AppPool: AppPool
+  Compiler: Compiler
+  ChildProcess: ChildProcess
+  ChildCmd: ChildCmd
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let Compiles = DeviceProcessEvents
+      | where Timestamp > ago(1h)
+      | where DeviceName startswith RangePrefix
+      | where InitiatingProcessFileName =~ "w3wp.exe"
+      | where FileName in~ ("vbc.exe", "csc.exe")
+      | project DeviceId, DeviceName, CompileTime = Timestamp, W3wpPid = InitiatingProcessId, AppPoolCmd = InitiatingProcessCommandLine, Compiler = FileName;
+  let Children = DeviceProcessEvents
+      | where Timestamp > ago(1h)
+      | where InitiatingProcessFileName =~ "w3wp.exe"
+      | where FileName !in~ ("vbc.exe", "csc.exe", "cvtres.exe", "conhost.exe", "WerFault.exe")
+      | project DeviceId, ReportId, ChildTime = Timestamp, W3wpPid = InitiatingProcessId, ChildProcess = FileName, ChildCmd = ProcessCommandLine, AccountName, InitiatingProcessAccountSid, AccountSid, SHA1;
+  Compiles
+  | join kind=inner Children on DeviceId, W3wpPid
+  | where ChildTime between (CompileTime .. (CompileTime + 10s))
+  | extend AppPool = extract(@"-ap\s+""([^""]+)""", 1, AppPoolCmd)
+  | project Timestamp = ChildTime, ReportId, DeviceId, DeviceName, AccountName, AppPool, Compiler, ChildProcess, ChildCmd,
+      InitiatingProcessAccountSid, AccountSid, SHA1

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>__COMPANY__ — Operations Portal</title>
+  <style>
+    :root { --hl:#0b4f6c; --hl2:#1b98b6; --ink:#1a2630; --paper:#f4f7f9; }
+    * { box-sizing:border-box; } body { margin:0; font-family:Segoe UI,Arial,sans-serif; color:var(--ink); background:var(--paper); }
+    header { background:linear-gradient(90deg,var(--hl),var(--hl2)); color:#fff; padding:18px 28px; display:flex; align-items:center; gap:14px; }
+    header .logo { width:30px; height:30px; border:3px solid #fff; border-radius:50%; position:relative; }
+    header .logo::after { content:""; position:absolute; inset:7px 7px auto auto; width:9px; height:9px; background:#fff; border-radius:50%; }
+    header h1 { font-size:18px; margin:0; font-weight:600; letter-spacing:.3px; }
+    nav { background:#083a50; padding:0 28px; } nav a { color:#cfe8f0; text-decoration:none; display:inline-block; padding:11px 16px; font-size:13px; }
+    nav a:hover { background:#0b4f6c; color:#fff; }
+    main { max-width:960px; margin:28px auto; padding:0 24px; }
+    .card { background:#fff; border:1px solid #dce5ea; border-radius:6px; padding:22px 26px; margin-bottom:18px; }
+    h2 { font-size:15px; color:var(--hl); margin:0 0 10px; } ul { margin:8px 0 0; padding-left:18px; font-size:14px; } li { margin:4px 0; }
+    .muted { color:#6b7b86; font-size:12px; } footer { text-align:center; color:#8a99a3; font-size:11px; padding:24px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; } @media(max-width:640px){ .grid{grid-template-columns:1fr;} }
+  </style>
+</head>
+<body>
+  <header><div class="logo"></div><h1>__COMPANY__ — Operations Portal</h1></header>
+  <nav>
+    <a href="/">Home</a><a href="/freight">Freight</a><a href="/warehouse">Warehouse</a>
+    <a href="/reports">Reports</a><a href="/directory">Directory</a><a href="/support">IT Support</a>
+  </nav>
+  <main>
+    <div class="card">
+      <h2>Welcome to the __COMPANY__ operations portal</h2>
+      <p style="font-size:14px">Internal applications for freight scheduling, warehouse stock and logistics reporting. Access is restricted to __COMPANY__ staff on the corporate network.</p>
+    </div>
+    <div class="grid">
+      <div class="card"><h2>Scheduled maintenance</h2><ul>
+        <li>Reporting service — Sat 02:00–03:00</li>
+        <li>Freight API — patched to build 2026.11</li>
+      </ul></div>
+      <div class="card"><h2>Announcements</h2><ul>
+        <li>New starter onboarding moved to the HR portal</li>
+        <li>VPN certificate renewal completed</li>
+      </ul></div>
+    </div>
+    <div class="card"><h2>Need help?</h2>
+      <p style="font-size:14px">Contact the service desk on ext. 4400 or raise a ticket via the IT Support link above.</p>
+      <p class="muted">__COMPANY__ Ltd — internal use only. This portal is monitored.</p>
+    </div>
+  </main>
+  <footer>© __COMPANY__ Ltd — __HOST__ — unauthorised access is prohibited</footer>
+</body>
+</html>

@@ -1,0 +1,55 @@
+key: managed-identity-new-ip
+name: "[ARTEX] Managed identity sign-in from a new IP"
+kind: Scheduled
+version: 1.0.0
+severity: High
+description: |-
+  A managed-identity token is used to sign in from a source IP never seen for that identity in the
+  prior 14 days. Pairs with the IMDS token-theft detection: ARTEX steals a managed-identity token
+  from a server via the metadata endpoint (169.254.169.254) and replays it from its own egress, so
+  the same identity suddenly authenticates from a new address. Generic / cloud-wide. Alert-only.
+requiredDataConnectors:
+  - connectorId: AzureActiveDirectory
+    dataTypes:
+      - AADManagedIdentitySignInLogs
+queryFrequency: PT1H
+queryPeriod: P14D
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - CredentialAccess
+  - DefenseEvasion
+relevantTechniques:
+  - T1552.005
+  - T1078.004
+customDetails:
+  ServicePrincipalId: ServicePrincipalId
+  ResourceDisplayName: ResourceDisplayName
+entityMappings:
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: IPAddress
+  - entityType: Account
+    fieldMappings:
+      - identifier: FullName
+        columnName: ServicePrincipalName
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: false
+query: |-
+  let lookback = 14d;
+  let known = AADManagedIdentitySignInLogs
+      | where TimeGenerated between (ago(lookback) .. ago(1h))
+      | extend IPAddress = tostring(column_ifexists("IPAddress", ""))
+      | where isnotempty(IPAddress)
+      | summarize by ServicePrincipalId, IPAddress;
+  AADManagedIdentitySignInLogs
+  | where TimeGenerated > ago(1h)
+  | where tostring(ResultType) == "0"
+  | extend IPAddress = tostring(column_ifexists("IPAddress", ""))
+  | where isnotempty(IPAddress)
+  | join kind=leftanti known on ServicePrincipalId, IPAddress
+  | project TimeGenerated, ServicePrincipalName = tostring(column_ifexists("ServicePrincipalName", "")),
+            ServicePrincipalId, IPAddress, ResourceDisplayName = tostring(column_ifexists("ResourceDisplayName", ""))

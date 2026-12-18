@@ -1,0 +1,42 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 4a. NemesIIS footprint: w3wp compiles code, then spawns an unexpected child within 10s [XDR]
+//     The exploit injects VB.NET into a page, so w3wp -> vbc.exe is the compile step.
+//     Legitimate first-hit compilation also spawns vbc/csc; the child process is the signal.
+let Lookback = 14d;
+let Compiles = DeviceProcessEvents
+    | where Timestamp > ago(Lookback)
+    | where InitiatingProcessFileName =~ "w3wp.exe"
+    | where FileName in~ ("vbc.exe", "csc.exe")
+    | project
+        DeviceId
+        , DeviceName
+        , CompileTime = Timestamp
+        , W3wpPid = InitiatingProcessId
+        , AppPoolCmd = InitiatingProcessCommandLine
+        , Compiler = FileName
+        , CompileCmd = ProcessCommandLine;
+let Children = DeviceProcessEvents
+    | where Timestamp > ago(Lookback)
+    | where InitiatingProcessFileName =~ "w3wp.exe"
+    | where FileName !in~ ("vbc.exe", "csc.exe", "conhost.exe", "WerFault.exe")
+    | project
+        DeviceId
+        , ChildTime = Timestamp
+        , W3wpPid = InitiatingProcessId
+        , ChildProcess = FileName
+        , ChildCmd = ProcessCommandLine;
+Compiles
+| join kind=inner Children on DeviceId, W3wpPid
+| where ChildTime between (CompileTime .. (CompileTime + 10s))
+| extend AppPool = extract(@"-ap\s+""([^""]+)""", 1, AppPoolCmd)
+| project
+    CompileTime
+    , DeviceName
+    , AppPool
+    , Compiler
+    , ChildProcess
+    , ChildCmd
+    , SecondsAfterCompile = datetime_diff("second", ChildTime, CompileTime)
+| order by CompileTime asc

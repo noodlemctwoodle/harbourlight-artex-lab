@@ -1,0 +1,63 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 10. Persistence, privilege escalation and defence evasion after exploitation     [XDR]
+//     Tasks WinWatchdog / WinComponent / WinUpdate / npp_<n>; Run value WinComponent;
+//     winsvc.exe (v8agent) in ProgramData; zoom.exe + WINMM.dll side-load in Windows\Temp;
+//     Notepad++ side-load launched by WmiPrvSE; Defender exclusions; new local accounts.
+//     Microsoft: ARTEX retrieved PrintSpoofer / GodPotato, and used srv.exe to drop sh.aspx.
+let Lookback = 14d;
+let IISServers = DeviceProcessEvents
+    | where Timestamp > ago(30d)
+    | where FileName =~ "w3wp.exe"
+    | distinct DeviceId;
+let TaskRegex = @"(?i)\\?(WinWatchdog|WinComponent|WinUpdate|npp_\d+)$";
+let DropNames = dynamic(["winsvc.exe", "v8agent.exe", "iis2.exe", "finalnimagent.exe", "avkiller_2d.zip", "b.bat", "WinComponent.lnk", "p.ps1", "1.ps1", "cve.exe", "nw.exe"]);
+let PotatoTools = dynamic(["PrintSpoofer", "GodPotato", "JuicyPotato", "SweetPotato", "EfsPotato", "RoguePotato", "BadPotato"]);
+union
+    (
+    DeviceEvents
+    | where Timestamp > ago(Lookback)
+    | where ActionType in ("ScheduledTaskCreated", "ScheduledTaskUpdated")
+    | extend TaskName = tostring(parse_json(AdditionalFields).TaskName)
+    | where TaskName matches regex TaskRegex
+    | project Timestamp, DeviceName, Indicator = "Scheduled task", Detail = TaskName, InitiatingProcessFileName, InitiatingProcessCommandLine
+    ),
+    (
+    DeviceRegistryEvents
+    | where Timestamp > ago(Lookback)
+    | where ActionType == "RegistryValueSet"
+    | where (RegistryKey has @"\CurrentVersion\Run" and RegistryValueName =~ "WinComponent")
+        or (RegistryKey has @"\Windows Defender\Exclusions\" and DeviceId in (IISServers))
+    | project Timestamp, DeviceName, Indicator = "Registry", Detail = strcat(RegistryKey, " | ", RegistryValueName, " = ", RegistryValueData), InitiatingProcessFileName, InitiatingProcessCommandLine
+    ),
+    (
+    DeviceFileEvents
+    | where Timestamp > ago(Lookback)
+    | where ActionType in ("FileCreated", "FileRenamed")
+    | where FileName in~ (DropNames)
+        or (FileName =~ "srv.exe" and DeviceId in (IISServers))
+        or FileName has_any (PotatoTools)
+        or (FileName in~ ("zoom.exe", "WINMM.dll") and FolderPath has @"\Windows\Temp\")
+        or (FileName =~ "conhost.exe" and not(FolderPath startswith @"C:\Windows\System32\") and not(FolderPath startswith @"C:\Windows\SysWOW64\") and not(FolderPath has @"\WinSxS\"))
+    | project Timestamp, DeviceName, Indicator = "Dropped file", Detail = FolderPath, InitiatingProcessFileName, InitiatingProcessCommandLine
+    ),
+    (
+    DeviceProcessEvents
+    | where Timestamp > ago(Lookback)
+    | where (FileName =~ "schtasks.exe" and ProcessCommandLine matches regex @"(?i)/tn\s+""?\\?(WinWatchdog|WinComponent|WinUpdate|npp_\d+)")
+        or (InitiatingProcessFileName =~ "WmiPrvSE.exe" and FileName =~ "notepad++.exe")
+        or (DeviceId in (IISServers) and ProcessCommandLine has_any ("Add-MpPreference", "Set-MpPreference") and ProcessCommandLine has_any ("Exclusion", "Disable"))
+        or (FileName =~ "appcmd.exe" and ProcessCommandLine has_any ("install module", "add module"))
+        or FileName has_any (PotatoTools)
+        or (DeviceId in (IISServers) and ProcessCommandLine has_any (PotatoTools))
+    | project Timestamp, DeviceName, Indicator = "Process", Detail = ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine
+    ),
+    (
+    DeviceEvents
+    | where Timestamp > ago(Lookback)
+    | where ActionType == "UserAccountCreated"
+    | where DeviceId in (IISServers)
+    | project Timestamp, DeviceName, Indicator = "Local account created", Detail = AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine
+    )
+| order by Timestamp asc

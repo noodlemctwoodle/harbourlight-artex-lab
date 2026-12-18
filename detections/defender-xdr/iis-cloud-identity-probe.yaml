@@ -1,0 +1,59 @@
+key: iis-cloud-identity-probe
+displayName: "[ARTEX] Cloud identity / metadata probe from an IIS host"
+isEnabled: true
+description: |-
+  Cloud identity / metadata probing from a range IIS host: Azure IMDS or GCP metadata
+  (169.254.169.254), or the Azure Arc local identity endpoint (localhost:40342). A classic post-
+  exploitation step to steal a managed-identity / instance token from a cloud web box.
+severity: high
+category: CredentialAccess
+mitreTechniques:
+  - T1552.005
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+  processes:
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+customDetails:
+  Source: Source
+  Detail: Detail
+  ParentProcess: InitiatingProcessFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let SuspectInitiators = dynamic(["w3wp.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "curl.exe", "certutil.exe", "wget.exe"]);
+  union
+      (
+      DeviceNetworkEvents
+      | where Timestamp > ago(1h)
+      | where DeviceName startswith RangePrefix
+      | where RemoteIP == "169.254.169.254"
+          or (RemotePort == 40342 and RemoteIP in ("127.0.0.1", "::1"))
+          or RemoteUrl has "metadata.google.internal"
+      | where InitiatingProcessFileName in~ (SuspectInitiators) or InitiatingProcessParentFileName =~ "w3wp.exe"
+      // Microsoft's own agents query IMDS as SYSTEM from their install folders (Azure guest agent,
+      // Azure Monitor Agent, MDE IMDS collector, VM extension scripts under C:\Packages\Plugins).
+      // Excluded by SID + exact install path, so a renamed binary elsewhere still alerts.
+      | where not(InitiatingProcessAccountSid == "S-1-5-18" and (
+            InitiatingProcessFolderPath matches regex @"(?i)^c:\\(windowsazure\\guestagent_[^\\]+|packages\\plugins\\microsoft\.[a-z.]+\\[\d.]+|program files\\windows defender advanced threat protection)\\"
+            or InitiatingProcessCommandLine matches regex @"(?i)^""?powershell\.exe""?\s+-NoProfile\s+-NonInteractive\s+""C:\\Packages\\Plugins\\Microsoft\.[A-Za-z.]+\\[\d.]+\\[^""]+\.ps1""\s*$"))
+      | project Timestamp, ReportId, DeviceId, DeviceName, Source = "Network", Detail = strcat(RemoteIP, ":", RemotePort, " ", RemoteUrl), InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountSid, InitiatingProcessSHA1
+      ),
+      (
+      DeviceProcessEvents
+      | where Timestamp > ago(1h)
+      | where DeviceName startswith RangePrefix
+      | where ProcessCommandLine has_any ("169.254.169.254", "metadata.google.internal", "IDENTITY_ENDPOINT", "IMDS_ENDPOINT")
+          or ProcessCommandLine contains "localhost:40342"
+          or ProcessCommandLine contains "127.0.0.1:40342"
+      | project Timestamp, ReportId, DeviceId, DeviceName, Source = "CommandLine", Detail = ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1
+      )

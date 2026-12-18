@@ -1,0 +1,27 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 15b. Replayed chains: the same command shape on several IIS hosts                [XDR]
+//      Bitdefender saw one ARTEX script run 10 times across 6 servers. Normalises hex,
+//      numbers and GUID-ish strings so random file names do not split the groups.
+//      In an MSSP setup, run it with workspace() unions to see cross-tenant replays.
+let Lookback = 14d;
+DeviceProcessEvents
+| where Timestamp > ago(Lookback)
+| where InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe"
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "certutil.exe", "curl.exe", "reg.exe", "schtasks.exe", "findstr.exe")
+| extend NormCmd = tolower(ProcessCommandLine)
+| extend NormCmd = replace_regex(NormCmd, @"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<guid>")
+| extend NormCmd = replace_regex(NormCmd, @"[0-9a-f]{6,}", "<hex>")
+| extend NormCmd = replace_regex(NormCmd, @"\d+", "<n>")
+| extend NormCmd = replace_regex(NormCmd, @"[a-z0-9+/]{40,}={0,2}", "<b64>")
+| summarize
+    Devices = dcount(DeviceId)
+    , DeviceList = make_set(DeviceName, 25)
+    , Runs = count()
+    , FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Example = take_any(ProcessCommandLine)
+    by NormCmd
+| where Devices >= 2 or Runs >= 5
+| order by Devices desc, Runs desc

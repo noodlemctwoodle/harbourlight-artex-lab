@@ -1,0 +1,41 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 13b. CVE-2026-105519 heuristic: anonymous 2xx on a Forms-auth protected path,  [Sentinel]
+//      reached through an alternate spelling of that path.
+//      Catches variants 13a's single regex misses. Forms auth normally answers anonymous
+//      requests to a protected path with 302 (to loginUrl) or 401. We normalise each path
+//      (decode, lowercase, strip cookieless segments, ::$DATA, ;params, trailing dots/spaces,
+//      duplicate slashes) and flag anonymous 2xx responses where the raw path differs from
+//      the normalised one and the normalised path is otherwise denied to anonymous users.
+//      This will need tuning.
+let Lookback = 14d;
+let Normalised = W3CIISLog
+    | where TimeGenerated > ago(Lookback)
+    | where csUserName == "-" or isempty(csUserName)
+    | extend RawStem = tolower(csUriStem)
+    | extend NormStem = tolower(url_decode(csUriStem))
+    | extend NormStem = iif(isempty(NormStem), RawStem, NormStem)
+    | extend NormStem = replace_string(NormStem, @"\", "/")
+    | extend NormStem = replace_regex(NormStem, @"/\((?:[a-z]\([^)]*\))+\)", "")
+    | extend NormStem = replace_regex(NormStem, @"::\$data", "")
+    | extend NormStem = replace_regex(NormStem, @";[^/]*", "")
+    | extend NormStem = replace_regex(NormStem, @"[.\s]+(/|$)", @"\1")
+    | extend NormStem = replace_regex(NormStem, @"/{2,}", "/");
+let DeniedToAnonymous = Normalised
+    | where scStatus in ("302", "401")
+    | summarize DeniedRequests = count() by Computer, sSiteName, NormStem;
+Normalised
+| where scStatus startswith "2"
+| where RawStem != NormStem
+| join kind=inner DeniedToAnonymous on Computer, sSiteName, NormStem
+| summarize
+    FirstSeen = min(TimeGenerated)
+    , LastSeen = max(TimeGenerated)
+    , BypassHits = count()
+    , RawPaths = make_set(csUriStem, 20)
+    , Methods = make_set(csMethod)
+    , UserAgents = make_set(csUserAgent, 5)
+    , DeniedRequests = max(DeniedRequests)
+    by Computer, sSiteName, NormStem, cIP
+| order by BypassHits desc

@@ -1,0 +1,31 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 2a. Defender Antivirus detections for the IIS families and ARTEX                 [XDR]
+//     NemesIIS: Exploit:Script/IISNemes.A!gen / .A!exchg / .A!sp / .BB / .BC / .BD,
+//               Behavior:Win32/SuspSharePointInstance.G, Behavior:Win32/SharePointLoadShell.G
+//     CVE-2026-105519: Exploit:Win32/IISMemLeak.BT, Exploit:Script/IISLeak.A
+//     Machine-key code injection (Feb 2025 post): Backdoor:MSIL/GodZillaMod.A,
+//               Trojan:Win32/WebShellTerminal, Backdoor:MSIL/Godzela
+//     ARTEX: Behavior:Win64/ArtexAI (Microsoft, 25 Nov; seen via secondary reporting)
+let Lookback = 14d;
+let ThreatFamilies = dynamic(["IISNemes", "SuspSharePointInstance", "SharePointLoadShell", "IISMemLeak", "IISLeak", "GodZillaMod", "Godzela", "WebShellTerminal", "ArtexAI"]);
+DeviceEvents
+| where Timestamp > ago(Lookback)
+| where ActionType == "AntivirusDetection"
+| extend ThreatName = tostring(parse_json(AdditionalFields).ThreatName)
+| where ThreatName has_any (ThreatFamilies)
+| extend Campaign = case(
+    ThreatName has_any ("IISNemes", "SuspSharePointInstance", "SharePointLoadShell"), "CVE-2026-142748 (NemesIIS)"
+    , ThreatName has_any ("IISMemLeak", "IISLeak"), "CVE-2026-105519"
+    , ThreatName has "ArtexAI", "ARTEX"
+    , "Machine-key code injection / Godzilla"
+    )
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Detections = count()
+    , Threats = make_set(ThreatName)
+    , Files = make_set(FolderPath, 20)
+    by DeviceName, Campaign
+| order by LastSeen desc

@@ -1,0 +1,49 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 28. Same source across several surfaces in a day                          [Sentinel]
+//     Light versions of 12b, 18, 20 and 21 keyed on IP. An address that bursts against
+//     your web apps, trips the CVE WAF rules, sprays Entra AND validates app secrets is
+//     one operator running an agent fleet. Run daily; two or more surfaces is a case.
+let Lookback = 1d;
+let ApprovedIPs = dynamic([]);
+let WebBurst =
+    union isfuzzy=true
+        (W3CIISLog | where TimeGenerated > ago(Lookback) | project TimeGenerated, IP = cIP),
+        (AppServiceHTTPLogs | where TimeGenerated > ago(Lookback) | project TimeGenerated, IP = CIp),
+        (AGWAccessLogs | where TimeGenerated > ago(Lookback) | project TimeGenerated, IP = ClientIp)
+    | summarize Requests = count() by IP, bin(TimeGenerated, 10m)
+    | where Requests >= 300
+    | distinct IP
+    | extend Surface = "Web burst";
+let CveWaf =
+    union isfuzzy=true
+        (AzureDiagnostics
+            | where TimeGenerated > ago(Lookback)
+            | where Category in ("ApplicationGatewayFirewallLog", "FrontDoorWebApplicationFirewallLog")
+            | extend Rule = coalesce(column_ifexists("ruleId_s", ""), column_ifexists("ruleName_s", ""))
+            | project Rule, IP = coalesce(column_ifexists("clientIp_s", ""), column_ifexists("clientIP_s", ""))),
+        (AGWFirewallLogs | where TimeGenerated > ago(Lookback) | project Rule = RuleId, IP = ClientIp)
+    | where Rule matches regex @"(?i)(CVE202[68]142748|CVE2026105519)"
+    | distinct IP
+    | extend Surface = "CVE WAF rule";
+let Spray =
+    union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs
+    | where TimeGenerated > ago(Lookback)
+    | where ResultType in ("50126", "50053", "50034")
+    | summarize Users = dcount(UserPrincipalName) by IP = IPAddress, bin(TimeGenerated, 1m)
+    | where Users >= 10
+    | distinct IP
+    | extend Surface = "Entra spray";
+let SecretValidation =
+    AADServicePrincipalSignInLogs
+    | where TimeGenerated > ago(Lookback)
+    | summarize Apps = dcount(AppId) by IP = IPAddress, bin(TimeGenerated, 5m)
+    | where Apps >= 5
+    | distinct IP
+    | extend Surface = "SP secret validation";
+union WebBurst, CveWaf, Spray, SecretValidation
+| where IP !in (ApprovedIPs)
+| summarize Surfaces = make_set(Surface), SurfaceCount = dcount(Surface) by IP
+| where SurfaceCount >= 2
+| order by SurfaceCount desc

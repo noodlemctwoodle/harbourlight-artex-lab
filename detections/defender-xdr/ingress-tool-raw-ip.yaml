@@ -1,0 +1,50 @@
+key: ingress-tool-raw-ip
+displayName: "[ARTEX] Ingress tool transfer from a raw-IP host"
+isEnabled: true
+description: |-
+  A download utility (curl / bitsadmin / certutil / wget / PowerShell / mshta) fetching from a raw
+  IPv4 URL, or certutil -urlcache / bitsadmin /transfer — the shape of second-stage payload
+  retrieval. ARTEX pulls tooling from numeric-IP hosts after a foothold. Host-generic (any process,
+  not w3wp-only). Alert-only.
+severity: high
+category: CommandAndControl
+mitreTechniques:
+  - T1105
+  - T1197
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | extend cmd = tolower(ProcessCommandLine)
+  | where FileName in~ ("curl.exe", "bitsadmin.exe", "certutil.exe", "powershell.exe", "pwsh.exe",
+        "cmd.exe", "mshta.exe", "wget.exe")
+  | where cmd matches regex @"https?://\d{1,3}(\.\d{1,3}){3}"
+      or (FileName =~ "certutil.exe" and cmd has "-urlcache")
+      or (FileName =~ "bitsadmin.exe" and cmd has "/transfer")
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine,
+            InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

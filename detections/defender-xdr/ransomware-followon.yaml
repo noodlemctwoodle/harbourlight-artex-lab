@@ -1,0 +1,43 @@
+key: ransomware-followon
+displayName: "[ARTEX] Ransomware follow-on (Mallox / .rox) on a range host"
+isEnabled: true
+description: |-
+  Ransomware follow-on seen on NemesIIS victims: .rox encrypted files, a "RECOVERY
+  INFORMATION.txt" note, or a svchost masquerade under C:\Windows\System32\svchost.<rand> on a
+  range host. High-impact end-stage of the kill-chain. Lab-scoped to the range hosts. Alert-only.
+severity: high
+category: Impact
+mitreTechniques:
+  - T1486
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+      nameColumn: InitiatingProcessAccountName
+  files:
+    - nameColumn: FileName
+      directoryColumn: FolderPath
+      sha1Column: SHA1
+customDetails:
+  ActionType: ActionType
+  FileName: FileName
+  FolderPath: FolderPath
+  ParentProcess: InitiatingProcessFileName
+  ParentAccount: InitiatingProcessAccountName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  DeviceFileEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where ActionType in ("FileCreated", "FileRenamed")
+  | where FileName endswith ".rox"
+      or FileName =~ "RECOVERY INFORMATION.txt"
+      or FolderPath matches regex @"(?i)^c:\\windows\\system32\\svchost\.[a-z0-9]{5}$"
+  | project Timestamp, ReportId, DeviceId, DeviceName, ActionType, FileName, FolderPath,
+      InitiatingProcessFileName, InitiatingProcessAccountName, InitiatingProcessAccountSid, SHA1, InitiatingProcessSHA1

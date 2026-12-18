@@ -1,0 +1,31 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 5. Discovery from the IIS worker, including output redirected to temp            [XDR]
+//    Covers w3wp -> recon.exe and w3wp -> cmd/powershell -> recon.exe, plus php-cgi on IIS
+//    (Microsoft's PHP/IIS query). "set /a" and "echo <marker>" are execution tests seen in
+//    exploit validation. Microsoft also saw ARTEX try SMB, IPC$, NETLOGON and SYSVOL access.
+let Lookback = 14d;
+let WorkerProcesses = dynamic(["w3wp.exe", "php-cgi.exe"]);
+let ReconBinaries = dynamic([
+    "whoami.exe", "hostname.exe", "ipconfig.exe", "systeminfo.exe", "tasklist.exe", "netstat.exe"
+    , "net.exe", "net1.exe", "nltest.exe", "arp.exe", "route.exe", "quser.exe", "query.exe"
+    , "wmic.exe", "sc.exe", "icacls.exe", "findstr.exe", "certutil.exe", "curl.exe", "bitsadmin.exe"
+    , "reg.exe", "schtasks.exe", "appcmd.exe", "aspnet_regiis.exe", "ver.exe"
+    ]);
+let ShellReconRegex = @"(?i)(whoami|hostname|ipconfig|systeminfo|tasklist|netstat|nltest|route\s+print|net\s+(user|group|localgroup|view|share|use)|set\s+/a|echo\s+\S*(artex|nemesiis)|>\s*""?%?(temp|tmp)%?\\|\\windows\\temp\\o|\\\\[^\s\\]+\\(ipc\$|netlogon|sysvol|admin\$|c\$))";
+DeviceProcessEvents
+| where Timestamp > ago(Lookback)
+| where InitiatingProcessFileName in~ (WorkerProcesses) or InitiatingProcessParentFileName in~ (WorkerProcesses)
+| where FileName in~ (ReconBinaries)
+    or (FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe") and ProcessCommandLine matches regex ShellReconRegex)
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Executions = count()
+    , DistinctCommands = dcount(ProcessCommandLine)
+    , Binaries = make_set(FileName)
+    , Commands = make_set(ProcessCommandLine, 50)
+    , Accounts = make_set(AccountName)
+    by DeviceName
+| order by FirstSeen asc

@@ -1,0 +1,34 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 13a. CVE-2026-105519: Microsoft's WAF signature run against web logs       [Sentinel]
+//      Microsoft's custom rule matches the URL-decoded, lowercased request URI against
+//        ^[^?]*[/\\][(][a-z][(][^?]*[/\\][.][.][?]
+//      i.e. a cookieless "(x(" segment in the path and a "/.." right before the query.
+//      IIS logs the path and query separately and drops an empty "?", so the URI is
+//      rebuilt and the trailing "?" is relaxed to "? or end of path". Microsoft's example
+//      shape: GET /app/(X(A))/secret/h.ashx/... Anonymous 2xx hits are the ones to chase.
+let Lookback = 14d;
+let Signature = @"^[^?]*[/\\][(][a-z][(][^?]*[/\\][.][.]([?]|$)";
+union isfuzzy=true
+    (W3CIISLog | where TimeGenerated > ago(Lookback)
+        | project TimeGenerated, Server = Computer, Site = sSiteName, ClientIP = cIP, Method = csMethod, User = csUserName
+            , Stem = csUriStem, Query = iif(csUriQuery == "-", "", csUriQuery), Status = toint(scStatus), UserAgent = csUserAgent),
+    (AppServiceHTTPLogs | where TimeGenerated > ago(Lookback)
+        | project TimeGenerated, Server = CsHost, Site = _ResourceId, ClientIP = CIp, Method = CsMethod, User = CsUsername
+            , Stem = CsUriStem, Query = CsUriQuery, Status = toint(ScStatus), UserAgent)
+| where Stem contains "("
+| extend RawUri = strcat(Stem, iif(isempty(Query), "", strcat("?", Query)))
+| extend Uri = tolower(coalesce(url_decode(RawUri), RawUri))
+| where Uri matches regex Signature
+| extend Anonymous = User == "-" or isempty(User)
+| summarize
+    FirstSeen = min(TimeGenerated)
+    , LastSeen = max(TimeGenerated)
+    , Requests = count()
+    , AnonymousSuccesses = countif(Anonymous and Status between (200 .. 299))
+    , Statuses = make_set(Status)
+    , SampleUris = make_set(substring(RawUri, 0, 300), 10)
+    , UserAgents = make_set(UserAgent, 5)
+    by Server, Site, ClientIP
+| order by AnonymousSuccesses desc, Requests desc

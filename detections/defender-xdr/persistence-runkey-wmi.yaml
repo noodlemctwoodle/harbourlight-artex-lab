@@ -1,0 +1,60 @@
+key: persistence-runkey-wmi
+displayName: "[ARTEX] Autostart or WMI-subscription persistence"
+isEnabled: true
+description: |-
+  Persistence via a registry autostart location (Run / RunOnce, Winlogon Shell/Userinit, Image File
+  Execution Options, user shell folders) or a WMI permanent event subscription
+  (__EventFilter / CommandLineEventConsumer / __FilterToConsumerBinding, Register-WmiEvent). Installer
+  and OS processes are excluded. Host-generic. Alert-only.
+severity: medium
+category: Persistence
+mitreTechniques:
+  - T1547.001
+  - T1546.003
+  - T1546.012
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+  processes:
+    - commandLineColumn: InitiatingProcessCommandLine
+      sha1Column: InitiatingProcessSHA1
+customDetails:
+  Kind: Kind
+  Detail: Detail
+  Data: Data
+  ParentProcess: InitiatingProcessFileName
+  ParentCommandLine: InitiatingProcessCommandLine
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  union
+   (DeviceRegistryEvents
+     | where Timestamp > ago(1h)
+     | where DeviceName startswith RangePrefix
+     | where ActionType in ("RegistryValueSet", "RegistryKeyCreated")
+     | extend k = tolower(RegistryKey)
+     | where k has_any ("\\currentversion\\run", "\\currentversion\\runonce", "\\image file execution options\\",
+           "\\winlogon\\shell", "\\winlogon\\userinit", "\\user shell folders", "\\policies\\explorer\\run")
+     | where InitiatingProcessFileName !in~ ("msiexec.exe", "trustedinstaller.exe", "svchost.exe", "wuauclt.exe")
+     // Defender's engine sets Image File Execution Options for its own binaries on platform updates.
+     | where not(InitiatingProcessAccountSid == "S-1-5-18"
+           and InitiatingProcessFolderPath matches regex @"(?i)^c:\\programdata\\microsoft\\windows defender\\platform\\[\d.-]+\\(msmpeng|mpdefendercoreservice)\.exe$")
+     | project Timestamp, ReportId, DeviceId, DeviceName, Kind = "registry-autostart", Detail = RegistryKey,
+               Data = tostring(column_ifexists("RegistryValueData", "")), InitiatingProcessFileName, InitiatingProcessCommandLine,
+               InitiatingProcessAccountSid, InitiatingProcessSHA1),
+   (DeviceProcessEvents
+     | where Timestamp > ago(1h)
+     | where DeviceName startswith RangePrefix
+     | extend cmd = tolower(ProcessCommandLine)
+     | where cmd has_any ("__eventfilter", "commandlineeventconsumer", "__filtertoconsumerbinding",
+           "register-wmievent", "new-wmieventfilter")
+     | project Timestamp, ReportId, DeviceId, DeviceName, Kind = "wmi-subscription", Detail = FileName,
+               Data = ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine,
+               InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1)

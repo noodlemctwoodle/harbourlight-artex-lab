@@ -1,0 +1,19 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 16. Ransomware follow-on (Mallox / .rox) seen on NemesIIS victims                [XDR]
+let Lookback = 14d;
+DeviceFileEvents
+| where Timestamp > ago(Lookback)
+| where ActionType in ("FileCreated", "FileRenamed")
+| where FileName endswith ".rox"
+    or FileName =~ "RECOVERY INFORMATION.txt"
+    or FolderPath matches regex @"(?i)^c:\\windows\\system32\\svchost\.[a-z0-9]{5}$"
+| summarize
+    FirstSeen = min(Timestamp)
+    , LastSeen = max(Timestamp)
+    , Files = count()
+    , Samples = make_set(FolderPath, 10)
+    , Processes = make_set(InitiatingProcessFileName)
+    by DeviceName
+| order by Files desc

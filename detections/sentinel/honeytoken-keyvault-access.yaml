@@ -1,0 +1,51 @@
+key: honeytoken-keyvault-access
+# labDecoy: this rule watches decoys planted by the artex-az-lab range itself. It detects nothing
+# useful elsewhere, so the deployers skip it unless deploying to the lab (includeLabDecoyRules /
+# -IncludeLabDecoyRules).
+labDecoy: true
+name: "[ARTEX] Honeytoken Key Vault secret accessed"
+kind: Scheduled
+version: 1.0.0
+severity: High
+description: |-
+  The decoy secret AcmeDbConnection was read. It is used by no real service, so any access is high-signal. Alert-only — raises an incident, no isolation.
+requiredDataConnectors:
+  - connectorId: AzureKeyVault
+    dataTypes:
+      - KeyVaultData
+queryFrequency: PT15M
+queryPeriod: PT1H
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - CredentialAccess
+  - Collection
+relevantTechniques:
+  - T1552.001
+customDetails:
+  Resource: Resource
+  OperationName: OperationName
+  RequestUri: RequestUri
+  ResultType: ResultType
+entityMappings:
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: Caller
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: CallerIPAddress
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: false
+query: |-
+  AzureDiagnostics
+  | where ResourceProvider == "MICROSOFT.KEYVAULT"
+  | where OperationName in ("SecretGet", "SecretList", "VaultGet")
+  | extend SecretId = tostring(column_ifexists("id_s", "")), RequestUri = tostring(column_ifexists("requestUri_s", ""))
+  | extend CallerUpn = tostring(column_ifexists("identity_claim_upn_s", "")), CallerAppId = tostring(column_ifexists("identity_claim_appid_g", ""))
+  | where tolower(SecretId) contains "acmedbconnection" or tolower(RequestUri) contains "acmedbconnection"
+  | extend Caller = case(isnotempty(CallerUpn), CallerUpn, isnotempty(CallerAppId), CallerAppId, tostring(CallerIPAddress))
+  | project TimeGenerated, Resource, OperationName, Caller, CallerIPAddress, RequestUri, ResultType

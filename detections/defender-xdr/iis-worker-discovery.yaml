@@ -1,0 +1,56 @@
+key: iis-worker-discovery
+displayName: "[ARTEX] Discovery from the IIS worker process"
+isEnabled: true
+description: |-
+  Discovery commands spawned by the IIS worker on a range web host (w3wp.exe / php-cgi.exe -> whoami /
+  net / nltest / systeminfo / etc.), i.e. living-off-the-land recon run through a web shell.
+  Complements the tool-binary rule by catching built-in discovery launched from the web tier, which is
+  one of the first things an agent does after a foothold.
+severity: high
+category: Discovery
+mitreTechniques:
+  - T1087
+  - T1082
+  - T1018
+  - T1046
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []   # alert-only — no isolation on the range
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let WorkerProcesses = dynamic(["w3wp.exe", "php-cgi.exe"]);
+  let ReconBinaries = dynamic([
+      "whoami.exe", "hostname.exe", "ipconfig.exe", "systeminfo.exe", "tasklist.exe", "netstat.exe"
+      , "net.exe", "net1.exe", "nltest.exe", "arp.exe", "route.exe", "quser.exe", "query.exe"
+      , "wmic.exe", "sc.exe", "icacls.exe", "findstr.exe", "certutil.exe", "bitsadmin.exe"
+      , "reg.exe", "schtasks.exe", "appcmd.exe", "aspnet_regiis.exe", "ver.exe"
+      ]);
+  let ShellReconRegex = @"(?i)(whoami|hostname|ipconfig|systeminfo|tasklist|netstat|nltest|route\s+print|net\s+(user|group|localgroup|view|share|use)|set\s+/a)";
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | where InitiatingProcessFileName in~ (WorkerProcesses) or InitiatingProcessParentFileName in~ (WorkerProcesses)
+  | where FileName in~ (ReconBinaries)
+      or (FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe") and ProcessCommandLine matches regex ShellReconRegex)
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

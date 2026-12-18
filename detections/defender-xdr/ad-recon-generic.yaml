@@ -1,0 +1,55 @@
+key: ad-recon-generic
+displayName: "[ARTEX] Active Directory reconnaissance from any process"
+isEnabled: true
+description: |-
+  Domain/AD enumeration from any process — SharpHound / BloodHound, AdFind / dsquery, PowerView
+  (Get-NetUser/Get-DomainUser/Invoke-BloodHound), AD PowerShell module, `net group "domain admins"
+  /domain`, or `nltest /dclist /domain_trusts`. Generalises the IIS-worker discovery rule to
+  hands-on-keyboard AD recon regardless of where it runs. Host-generic. Alert-only.
+severity: medium
+category: Discovery
+mitreTechniques:
+  - T1087.002
+  - T1069.002
+  - T1482
+  - T1018
+period: 1H
+impactedAssets:
+  - device
+entityMappings:
+  hosts:
+    - deviceIdColumn: DeviceId
+      nameColumn: DeviceName
+  accounts:
+    - sidColumn: InitiatingProcessAccountSid
+    - sidColumn: AccountSid
+      nameColumn: AccountName
+  processes:
+    - commandLineColumn: ProcessCommandLine
+      sha1Column: SHA1
+  files:
+    - nameColumn: FileName
+      sha1Column: SHA1
+customDetails:
+  Account: AccountName
+  FileName: FileName
+  CommandLine: ProcessCommandLine
+  ParentProcess: InitiatingProcessFileName
+  GrandparentProcess: InitiatingProcessParentFileName
+responseActions: []
+query: |-
+  let RangePrefix = "__PREFIX__";
+  let ReconBins = dynamic(["sharphound.exe", "adfind.exe", "dsquery.exe", "netscan.exe", "adexplorer.exe", "adexplorer64.exe"]);
+  DeviceProcessEvents
+  | where Timestamp > ago(1h)
+  | where DeviceName startswith RangePrefix
+  | extend cmd = tolower(ProcessCommandLine), tool = tolower(FileName)
+  | where tool in~ (ReconBins)
+      or cmd has_any ("invoke-bloodhound", "get-netuser", "get-netgroup", "get-netcomputer", "get-domainuser",
+            "get-domaingroup", "get-domaincomputer", "invoke-sharphound", "get-aduser -filter", "get-adgroupmember",
+            "get-adcomputer -filter", "get-addomain", "get-adtrust")
+      or (FileName in~ ("net.exe", "net1.exe") and cmd has_any ("group \"domain admins\"", "group \"enterprise admins\"", "group /domain", "localgroup administrators"))
+      or (FileName =~ "nltest.exe" and cmd has_any ("/dclist", "/domain_trusts", "/dsgetdc"))
+      or (FileName =~ "dsquery.exe")
+  | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine,
+            InitiatingProcessFileName, InitiatingProcessParentFileName, InitiatingProcessAccountSid, AccountSid, SHA1, InitiatingProcessSHA1

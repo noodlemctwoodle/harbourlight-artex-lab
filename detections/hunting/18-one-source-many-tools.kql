@@ -1,0 +1,60 @@
+// Part of the Dec-2026 IIS + ARTEX hunting pack — see README.md for sources,
+// patching facts and tuning caveats. Interactive hunt query, not an auto-deployed rule.
+
+// 18. One source, many tool families, short window                          [Sentinel]
+//     A task's curl, Python, Go, nuclei, ffuf, sqlmap and headless Chromium all exit
+//     through the same egress sidecar, so one client IP shows several tool User-Agents
+//     within minutes. A human tester tends to use one or two at a time.
+//     Not ARTEX-specific: any orchestrated toolkit will hit this. That's the point.
+let Lookback = 7d;
+let Window = 10m;
+let MinToolFamilies = 3;
+let MinRequests = 100;
+let ApprovedScanners = dynamic([]);     // your own scanner / pentest egress IPs
+let WebLogs = (lookback: timespan) {
+    union isfuzzy=true
+        (W3CIISLog | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host = Computer, ClientIP = cIP, Method = csMethod, Path = csUriStem
+                , Query = iif(csUriQuery == "-", "", csUriQuery), Status = toint(scStatus), UserAgent = replace_string(csUserAgent, "+", " ")),
+        (AppServiceHTTPLogs | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host = CsHost, ClientIP = CIp, Method = CsMethod, Path = CsUriStem
+                , Query = CsUriQuery, Status = toint(ScStatus), UserAgent),
+        (AGWAccessLogs | where TimeGenerated > ago(lookback)
+            | project TimeGenerated, Host, ClientIP = ClientIp, Method = HttpMethod, Path = tostring(split(RequestUri, "?")[0])
+                , Query = extract(@"\?(.*)$", 1, RequestUri), Status = toint(HttpStatus), UserAgent)
+};
+let UaFamily = (ua: string) {
+    case(
+        ua has "HeadlessChrome", "headless-chrome"
+        , ua matches regex @"(?i)^curl/", "curl"
+        , ua matches regex @"(?i)python-requests|python-urllib|python-httpx|aiohttp", "python"
+        , ua has "Go-http-client", "go"
+        , ua has "Fuzz Faster U Fool", "ffuf"
+        , ua matches regex @"(?i)sqlmap", "sqlmap"
+        , ua matches regex @"(?i)nuclei|projectdiscovery", "nuclei"
+        , ua matches regex @"(?i)^wget/", "wget"
+        , ua matches regex @"(?i)bbot", "bbot"
+        , ua matches regex @"(?i)playwright", "playwright"
+        , ua matches regex @"(?i)zap/|owasp", "zap"
+        , ua matches regex @"(?i)\bartex|\bnorma/|spa-api-recon", "artex"
+        , isempty(ua) or ua == "-", "empty"
+        , "other"
+        )
+};
+WebLogs(Lookback)
+| where ClientIP !in (ApprovedScanners)
+| extend Family = UaFamily(UserAgent)
+| summarize
+    Requests = count()
+    , Families = make_set_if(Family, Family != "other")
+    , DistinctPaths = dcount(Path)
+    , Errors = countif(Status >= 400)
+    , Start = min(TimeGenerated)
+    , End = max(TimeGenerated)
+    , Hosts = make_set(Host, 10)
+    , SampleUserAgents = make_set(UserAgent, 10)
+    by ClientIP, WindowStart = bin(TimeGenerated, Window)
+| extend ToolFamilies = array_length(Families)
+| where ToolFamilies >= MinToolFamilies and Requests >= MinRequests
+| extend ErrorRatio = round(todouble(Errors) / Requests, 2)
+| order by ToolFamilies desc, Requests desc
